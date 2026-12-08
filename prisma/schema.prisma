@@ -1,0 +1,65 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Project {
+  id             String             @id @default(cuid())
+  title          String
+  description    String
+  domain         String             @default("General")
+  complexity     String             @default("Intermediate")
+  status         String             @default("completed") // draft | generating | completed | failed
+  tags           String             @default("[]") // JSON string of tags
+  currentVersion Int                @default(1)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  blueprints     BlueprintVersion[]
+  chats          ProjectChatMessage[]
+}
+
+model BlueprintVersion {
+  id                       String   @id @default(cuid())
+  projectId                String
+  project                  Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  version                  Int      @default(1)
+  summary                  String   // JSON string of Stage 1: title, executiveSummary, problem, solution, targetUsers, scope, limitations
+  requirements             String   // JSON string of Stage 2: functional, nonFunctional, userRoles, userStories
+  techStack                String   // JSON string of Stage 3: frontend, backend, database, devops, aiMl, rationale, alternatives
+  architecture             String   // JSON string of Stage 4: components, communication, mermaidDiagram, deployment
+  databaseDesign           String   // JSON string of Stage 5: entities, fields, relationships, sqlSchema, mermaidErDiagram
+  apiSpecs                 String   // JSON string of Stage 6: endpoints, methods, parameters, responses
+  workflows                String   // JSON string of Stage 7: workflows, mermaidFlowchart
+  aiMlPipeline             String?  // JSON string of Stage 8 (optional)
+  feasibility              String   // JSON string of Stage 9: technicalScore, financialScore, operationalScore, risks, mitigations
+  costEstimation           String   // JSON string of Stage 10: devHours, infrastructureMonthly, teamRoles
+  roadmap                  String   // JSON string of Stage 11: phases, deliverables, timelineWeeks
+  codeScaffold             String   // JSON string of Stage 12: fileTree, keyFiles
+  gapsAndRisks             String?  // JSON string of gap detector results
+  alternativeArchitectures String?  // JSON string of Budget / Balanced / Scalable architectures
+  visualPlan               String?  // JSON string of dynamic visual plan
+  visualModelSpec          String?  // JSON string of shared 3D & 2D parametric model specification
+  visualDeliverables       String?  // JSON string of generated visual deliverables
+  createdAt                DateTime @default(now())
+  notes                    String?
+
+  @@index([projectId])
+}
+
+model ProjectChatMessage {
+  id        String   @id @default(cuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  role      String   // user | assistant | system
+  content   String
+  createdAt DateTime @default(now())
+
+  @@index([projectId])
+}
