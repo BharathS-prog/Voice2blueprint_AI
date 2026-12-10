@@ -64,6 +64,7 @@ import {
   FurnitureStyleId,
 } from "@/lib/architecture/customizationTypes";
 import { buildRoomFurniture } from "@/lib/architecture/proceduralFurniture";
+import GlbModelViewer from "./GlbModelViewer";
 
 interface Building3DViewerProps {
   model: CivilBuildingModelSpec;
@@ -72,6 +73,7 @@ interface Building3DViewerProps {
   initialMode?: ViewingMode;
   selectedFloorNumber?: number | null;
   projectId?: string;
+  projectPrompt?: string;
   onRoomSelect?: (room: RoomSpec | null) => void;
   onFloorChange?: (floor: number | null) => void;
 }
@@ -147,6 +149,7 @@ export default function Building3DViewer({
   initialMode = "exterior_3d",
   selectedFloorNumber = null,
   projectId,
+  projectPrompt,
   onRoomSelect,
   onFloorChange,
 }: Building3DViewerProps) {
@@ -173,6 +176,89 @@ export default function Building3DViewer({
   const [showLandscaping, setShowLandscaping] = useState(true);
   const [showFurniture, setShowFurniture] = useState(true);
   const [cutawayWallHeight, setCutawayWallHeight] = useState<number>(3.5); // 3.5 ft cutaway wall height
+
+  // AI Textured .glb Generation State (Gemini -> Tripo3D -> @react-three/drei)
+  const [glbUrl, setGlbUrl] = useState<string | null>(model.glbModelUrl || null);
+  const [useAiGlb, setUseAiGlb] = useState<boolean>(!!model.glbModelUrl);
+  const [isGenerating3d, setIsGenerating3d] = useState<boolean>(false);
+  const [gen3dProgress, setGen3dProgress] = useState<number>(0);
+  const [gen3dStatus, setGen3dStatus] = useState<string>("");
+  const [gen3dError, setGen3dError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setGlbUrl(model.glbModelUrl || null);
+    setUseAiGlb(!!model.glbModelUrl);
+  }, [model.glbModelUrl]);
+
+  const handleGenerateAi3d = async () => {
+    if (isGenerating3d) return;
+    setIsGenerating3d(true);
+    setGen3dError(null);
+    setGen3dProgress(10);
+    setGen3dStatus("Enhancing prompt & rendering studio reference with Gemini...");
+
+    try {
+      const res = await fetch("/api/generate-3d", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: projectPrompt || model.architecturalStyle || "Modern luxury residential house",
+          title: model.architecturalStyle,
+          domain: "Civil Construction & Architecture",
+          projectId,
+          waitForCompletion: false,
+        }),
+      });
+      const data = await res.json();
+
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "AI 3D generation failed");
+      }
+
+      if (data.glbUrl) {
+        setGlbUrl(data.glbUrl);
+        setUseAiGlb(true);
+        setGen3dProgress(100);
+        setIsGenerating3d(false);
+        return;
+      }
+
+      if (!data.taskId) {
+        throw new Error("No Tripo3D taskId returned");
+      }
+
+      setGen3dProgress(25);
+      setGen3dStatus("Reconstructing PBR textured .glb mesh with Tripo3D...");
+
+      for (let i = 0; i < 40; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        const pollRes = await fetch(
+          `/api/generate-3d?taskId=${encodeURIComponent(data.taskId)}${projectId ? `&projectId=${encodeURIComponent(projectId)}` : ""}`
+        );
+        const pollData = await pollRes.json();
+
+        if (typeof pollData.progress === "number") {
+          setGen3dProgress(Math.max(25, pollData.progress));
+        }
+        if (pollData.status === "success" && pollData.glbUrl) {
+          setGlbUrl(pollData.glbUrl);
+          setUseAiGlb(true);
+          setGen3dProgress(100);
+          setIsGenerating3d(false);
+          return;
+        }
+        if (!pollData.success || pollData.fallbackToJson) {
+          throw new Error(pollData.error || `Tripo3D task ${pollData.status || "failed"}`);
+        }
+      }
+
+      throw new Error("3D generation timed out");
+    } catch (err: any) {
+      setGen3dError(err?.message || "AI 3D generation failed; using parametric JSON 3D scene.");
+      setUseAiGlb(false);
+      setIsGenerating3d(false);
+    }
+  };
 
   // Architectural Customization State
   const [customizations, setCustomizations] = useState<ProjectCustomizationState>(() => {
@@ -2501,6 +2587,24 @@ const updateOrbitCamera = useCallback(() => {
             </button>
           </div>
 
+          {/* AI Textured .glb Generator / Toggle */}
+          <button
+            type="button"
+            onClick={() => (glbUrl && !isGenerating3d ? setUseAiGlb((v) => !v) : handleGenerateAi3d())}
+            disabled={isGenerating3d}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+              useAiGlb && glbUrl
+                ? "bg-violet-500 text-white border-violet-400 shadow-sm shadow-violet-500/30"
+                : "bg-slate-900 hover:bg-slate-800 text-violet-300 border-violet-500/40"
+            }`}
+            title="Generate or toggle textured AI .glb 3D model (Gemini + Tripo3D)"
+          >
+            <Sparkles className={`w-3.5 h-3.5 ${isGenerating3d ? "animate-spin" : ""}`} />
+            <span className="hidden sm:inline">
+              {isGenerating3d ? `Generating ${gen3dProgress}%` : glbUrl ? (useAiGlb ? "Viewing AI .glb" : "AI .glb Model") : "Generate AI 3D"}
+            </span>
+          </button>
+
           {/* Record 10s Video */}
           <button
             type="button"
@@ -2586,11 +2690,54 @@ const updateOrbitCamera = useCallback(() => {
         </div>
       )}
 
-      {/* 3D WebGL Canvas Viewport */}
-      <div
-        ref={mountRef}
-        className="relative w-full h-[520px] sm:h-[600px] cursor-grab active:cursor-grabbing bg-radial from-slate-900/50 to-slate-950"
-      />
+      {/* AI 3D Fallback Notice */}
+      {gen3dError && (
+        <div className="flex items-center justify-between gap-3 px-4 py-2 bg-amber-500/10 border-b border-amber-500/30 text-amber-200 text-xs">
+          <span>{gen3dError}</span>
+          <button
+            type="button"
+            onClick={() => setGen3dError(null)}
+            className="text-[11px] font-mono underline hover:text-white"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* 3D WebGL Canvas Viewport (AI Textured .glb via @react-three/drei or Parametric JSON Scene) */}
+      <div className="relative w-full h-[520px] sm:h-[600px]">
+        {useAiGlb && glbUrl && (
+          <GlbModelViewer
+            url={glbUrl}
+            onFallbackToJson={(reason) => {
+              setUseAiGlb(false);
+              if (reason) setGen3dError(`AI .glb load failed (${reason}). Showing parametric JSON 3D scene.`);
+            }}
+          />
+        )}
+
+        <div
+          ref={mountRef}
+          className={`${useAiGlb && glbUrl ? "hidden" : "relative w-full h-full"} cursor-grab active:cursor-grabbing bg-radial from-slate-900/50 to-slate-950`}
+        />
+
+        {isGenerating3d && (
+          <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-md flex flex-col items-center justify-center p-6 z-30">
+            <div className="w-full max-w-sm p-5 rounded-2xl bg-slate-900/95 border border-violet-500/40 shadow-2xl space-y-3 text-center">
+              <div className="w-9 h-9 mx-auto border-2 border-violet-400/30 border-t-violet-400 rounded-full animate-spin" />
+              <div className="text-sm font-bold text-white">Generating Textured 3D Model</div>
+              <p className="text-xs text-slate-300">{gen3dStatus}</p>
+              <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-cyan-400 to-violet-500 transition-all duration-300"
+                  style={{ width: `${gen3dProgress}%` }}
+                />
+              </div>
+              <div className="text-xs font-mono text-cyan-300">{gen3dProgress}%</div>
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* HUD Overlay in Walkthrough Mode: Mini-Map & Current Room Name */}
       {viewingMode === "walkthrough" && (

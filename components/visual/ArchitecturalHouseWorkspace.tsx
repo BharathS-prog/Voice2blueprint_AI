@@ -512,6 +512,7 @@ export default function ArchitecturalHouseWorkspace({
           <Building3DViewer
             model={model}
             projectId={project.id}
+            projectPrompt={project.description}
             initialMode="floor_plan_3d"
             activeSection="part_3_floor_plan_3d"
             selectedFloorNumber={selectedFloor}
@@ -546,6 +547,7 @@ export default function ArchitecturalHouseWorkspace({
           <Building3DViewer
             model={model}
             projectId={project.id}
+            projectPrompt={project.description}
             initialMode="exterior_3d"
             activeSection="part_4_exterior_3d"
             selectedFloorNumber={selectedFloor}
@@ -738,6 +740,7 @@ export default function ArchitecturalHouseWorkspace({
           <Building3DViewer
             model={model}
             projectId={project.id}
+            projectPrompt={project.description}
             initialMode="exterior_3d"
             activeSection="part_4_exterior_3d"
             selectedFloorNumber={selectedFloor}

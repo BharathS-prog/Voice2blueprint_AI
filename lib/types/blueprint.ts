@@ -394,6 +394,7 @@ export interface CivilBuildingModelSpec {
   cameraWalkthroughPath: KeyframeCameraPoint[];
   regulatoryDisclaimer: string;
   customizations?: any;
+  glbModelUrl?: string;
 }
 
 // 2. Software & Mobile Prototype Spec
