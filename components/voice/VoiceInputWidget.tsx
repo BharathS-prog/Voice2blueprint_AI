@@ -1,19 +1,53 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
-import { Mic, MicOff, Volume2, RotateCcw, ArrowRight, AlertCircle, Sparkles } from "lucide-react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import { Mic, MicOff, Pause, Play, RotateCcw, ArrowRight, AlertCircle, Sparkles } from "lucide-react";
 
 interface VoiceInputWidgetProps {
   onTranscriptReady: (transcript: string) => void;
   initialText?: string;
 }
 
+function appendDeduplicatedChunk(base: string, chunk: string): string {
+  const cleanChunk = chunk.trim();
+  if (!cleanChunk) return base;
+  const cleanBase = base.trimEnd();
+  if (!cleanBase) return cleanChunk;
+
+  const baseWords = cleanBase.split(/\s+/);
+  const chunkWords = cleanChunk.split(/\s+/);
+  const maxOverlap = Math.min(baseWords.length, chunkWords.length, 8);
+
+  for (let overlap = maxOverlap; overlap >= 1; overlap--) {
+    const baseTail = baseWords.slice(-overlap).join(" ").toLowerCase();
+    const chunkHead = chunkWords.slice(0, overlap).join(" ").toLowerCase();
+    if (baseTail === chunkHead) {
+      const remainder = chunkWords.slice(overlap).join(" ");
+      return remainder ? `${cleanBase} ${remainder}` : cleanBase;
+    }
+  }
+
+  return `${cleanBase} ${cleanChunk}`;
+}
+
 export default function VoiceInputWidget({ onTranscriptReady, initialText = "" }: VoiceInputWidgetProps) {
   const [isRecording, setIsRecording] = useState(false);
-  const [transcript, setTranscript] = useState(initialText);
+  const [isPaused, setIsPaused] = useState(false);
+  const [finalTranscript, setFinalTranscript] = useState(initialText);
+  const [interimTranscript, setInterimTranscript] = useState("");
   const [browserSupported, setBrowserSupported] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const recognitionRef = useRef<any>(null);
+  const committedTextRef = useRef<string>(initialText);
+  const isPausedRef = useRef<boolean>(false);
+
+  const transcript = interimTranscript
+    ? `${finalTranscript}${finalTranscript ? " " : ""}${interimTranscript}`
+    : finalTranscript;
+
+  useEffect(() => {
+    committedTextRef.current = finalTranscript;
+  }, [finalTranscript]);
 
   useEffect(() => {
     // Check speech recognition support
@@ -25,11 +59,16 @@ export default function VoiceInputWidget({ onTranscriptReady, initialText = "" }
         setBrowserSupported(false);
       }
     }
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {}
+      }
+    };
   }, []);
 
-  const startRecording = () => {
-    setErrorMessage(null);
-
+  const startRecognitionInstance = useCallback(() => {
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
@@ -47,30 +86,49 @@ export default function VoiceInputWidget({ onTranscriptReady, initialText = "" }
 
       recognition.onstart = () => {
         setIsRecording(true);
+        setIsPaused(false);
+        isPausedRef.current = false;
       };
 
       recognition.onresult = (event: any) => {
-        let currentTranscript = "";
+        if (isPausedRef.current) return;
+        let newlyFinalized = "";
+        let liveInterim = "";
+
         for (let i = event.resultIndex; i < event.results.length; i++) {
-          currentTranscript += event.results[i][0].transcript;
+          const result = event.results[i];
+          const text = result[0]?.transcript || "";
+          if (result.isFinal) {
+            newlyFinalized = appendDeduplicatedChunk(newlyFinalized, text);
+          } else {
+            liveInterim += `${liveInterim ? " " : ""}${text.trim()}`;
+          }
         }
-        setTranscript((prev) => (prev ? `${prev} ${currentTranscript}` : currentTranscript));
+
+        if (newlyFinalized) {
+          const updated = appendDeduplicatedChunk(committedTextRef.current, newlyFinalized);
+          committedTextRef.current = updated;
+          setFinalTranscript(updated);
+        }
+        setInterimTranscript(liveInterim.trim());
       };
 
       recognition.onerror = (event: any) => {
         console.warn("Speech recognition error:", event.error);
         if (event.error === "not-allowed") {
           setErrorMessage("Microphone access was denied. Please allow microphone permissions in your browser address bar.");
-        } else if (event.error === "no-speech") {
-          // Keep listening or alert gently
-        } else {
+          setIsRecording(false);
+        } else if (event.error !== "no-speech" && event.error !== "aborted") {
           setErrorMessage(`Speech recognition error: ${event.error}`);
+          setIsRecording(false);
         }
-        setIsRecording(false);
       };
 
       recognition.onend = () => {
-        setIsRecording(false);
+        setInterimTranscript("");
+        if (!isPausedRef.current) {
+          setIsRecording(false);
+        }
       };
 
       recognition.start();
@@ -79,9 +137,36 @@ export default function VoiceInputWidget({ onTranscriptReady, initialText = "" }
       setErrorMessage(err.message || "Failed to start microphone recording.");
       setIsRecording(false);
     }
+  }, []);
+
+  const startRecording = () => {
+    setErrorMessage(null);
+    isPausedRef.current = false;
+    setIsPaused(false);
+    startRecognitionInstance();
+  };
+
+  const pauseRecording = () => {
+    isPausedRef.current = true;
+    setIsPaused(true);
+    setInterimTranscript("");
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {}
+    }
+  };
+
+  const resumeRecording = () => {
+    isPausedRef.current = false;
+    setIsPaused(false);
+    startRecognitionInstance();
   };
 
   const stopRecording = () => {
+    isPausedRef.current = false;
+    setIsPaused(false);
+    setInterimTranscript("");
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
@@ -93,13 +178,17 @@ export default function VoiceInputWidget({ onTranscriptReady, initialText = "" }
   };
 
   const clearTranscript = () => {
-    setTranscript("");
+    committedTextRef.current = "";
+    setFinalTranscript("");
+    setInterimTranscript("");
     setErrorMessage(null);
   };
 
   // Preset demo voice transcripts for instant exploration
   const loadDemoTranscript = (sampleText: string) => {
-    setTranscript(sampleText);
+    committedTextRef.current = sampleText;
+    setFinalTranscript(sampleText);
+    setInterimTranscript("");
     setErrorMessage(null);
   };
 
@@ -174,14 +263,26 @@ export default function VoiceInputWidget({ onTranscriptReady, initialText = "" }
         <textarea
           rows={4}
           value={transcript}
-          onChange={(e) => setTranscript(e.target.value)}
+          onChange={(e) => {
+            const val = e.target.value;
+            committedTextRef.current = val;
+            setFinalTranscript(val);
+            setInterimTranscript("");
+          }}
           placeholder={
             isRecording
-              ? "Listening to your voice... (speak clearly into your microphone)"
+              ? isPaused
+                ? "Dictation paused. Click Resume or edit text..."
+                : "Listening to your voice... (speak clearly into your microphone)"
               : "Your spoken idea will transcribe here in real-time. You can also edit or type directly..."
           }
           className="w-full bg-slate-950/80 border border-slate-800/80 rounded-xl p-4 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/50 transition-all resize-none"
         />
+        {interimTranscript && (
+          <div className="mt-1.5 text-[11px] font-mono text-cyan-300/80 italic px-1">
+            Live: {interimTranscript}
+          </div>
+        )}
         {transcript && (
           <div className="absolute bottom-3 right-3 text-xs text-slate-500">
             {transcript.trim().split(/\s+/).length} words
@@ -245,14 +346,24 @@ export default function VoiceInputWidget({ onTranscriptReady, initialText = "" }
               Start Recording
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={stopRecording}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/50 text-sm font-medium transition-all animate-pulse"
-            >
-              <MicOff className="w-4 h-4" />
-              Stop Recording
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={isPaused ? resumeRecording : pauseRecording}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-sm font-medium transition-all"
+              >
+                {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+                {isPaused ? "Resume" : "Pause"}
+              </button>
+              <button
+                type="button"
+                onClick={stopRecording}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/50 text-sm font-medium transition-all ${!isPaused ? "animate-pulse" : ""}`}
+              >
+                <MicOff className="w-4 h-4" />
+                Stop
+              </button>
+            </>
           )}
 
           {transcript && (

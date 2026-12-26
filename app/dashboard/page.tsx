@@ -10,6 +10,7 @@ import {
   Layers,
   Calendar,
   Trash2,
+  Copy,
   ExternalLink,
   Sparkles,
   Activity,
@@ -42,6 +43,7 @@ export default function DashboardPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedDomain, setSelectedDomain] = useState("All");
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
 
   const DOMAINS = [
     "All",
@@ -96,6 +98,30 @@ export default function DashboardPage() {
       console.error(err);
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleDuplicate = async (project: ProjectItem, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      setDuplicatingId(project.id);
+      const res = await fetch("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: `${project.title} (v${project.currentVersion + 1} Copy)`,
+          description: project.description,
+          domain: project.domain,
+          complexity: project.complexity,
+        }),
+      });
+      if (res.ok) {
+        await fetchProjects();
+      }
+    } catch (err) {
+      console.error("Failed to duplicate project:", err);
+    } finally {
+      setDuplicatingId(null);
     }
   };
 
@@ -262,7 +288,17 @@ export default function DashboardPage() {
                       <span>{new Date(project.createdAt).toLocaleDateString()}</span>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={(e) => handleDuplicate(project, e)}
+                        title="Duplicate Project Version"
+                        disabled={duplicatingId === project.id}
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-cyan-400 hover:bg-slate-900 transition-all"
+                      >
+                        <Copy className={`w-3.5 h-3.5 ${duplicatingId === project.id ? "animate-pulse text-cyan-400" : ""}`} />
+                      </button>
+
                       <button
                         type="button"
                         onClick={(e) => handleDelete(project.id, e)}

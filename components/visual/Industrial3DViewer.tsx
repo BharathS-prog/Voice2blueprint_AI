@@ -20,7 +20,7 @@ export default function Industrial3DViewer({ model }: Industrial3DViewerProps) {
     const height = 440;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x080e1a);
+    scene.background = new THREE.Color(model.visualConfig?.backgroundColor || "#080e1a");
 
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000);
     camera.position.set(50, 75, 75);
@@ -38,7 +38,7 @@ export default function Industrial3DViewer({ model }: Industrial3DViewerProps) {
 
     const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
     scene.add(ambientLight);
-    const sunLight = new THREE.DirectionalLight(0x00f0ff, 1.1);
+    const sunLight = new THREE.DirectionalLight(model.visualConfig?.accentColor || 0x00f0ff, 1.1);
     sunLight.position.set(40, 80, 50);
     scene.add(sunLight);
 

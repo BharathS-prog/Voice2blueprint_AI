@@ -415,12 +415,48 @@ export interface ScreenSpec {
   themeColor: string;
 }
 
+export interface VisualStyleConfig {
+  backgroundColor?: string;
+  surfaceColor?: string;
+  accentColor?: string;
+  textColor?: string;
+  themePreset?: "default" | "professional" | "minimalist" | "modern" | "dark_blue" | "light";
+  layoutDensity?: "compact" | "comfortable" | "spacious";
+  showMetrics?: boolean;
+}
+
+export interface ProjectModificationOperation {
+  op:
+    | "UPDATE_TITLE"
+    | "UPDATE_SUMMARY"
+    | "UPDATE_REQUIREMENTS"
+    | "UPDATE_TECH_STACK"
+    | "UPDATE_VISUAL_STYLE"
+    | "UPDATE_BRANCH_MODEL"
+    | "REGENERATE_FROM_REQUIREMENTS";
+  target?: string;
+  payload: Record<string, any>;
+}
+
+export interface ModificationHistoryEntry {
+  version: number;
+  timestamp: string;
+  instruction: string;
+  branch: string;
+  operations: ProjectModificationOperation[];
+  appliedChanges: string[];
+  failedOperations: string[];
+  validationPassed: boolean;
+  regenerationStatus: "none" | "partial" | "full";
+}
+
 export interface SoftwarePrototypeModelSpec {
   type: "software";
   platform: "Mobile (iOS/Android)" | "Web Application" | "Desktop App";
   screens: ScreenSpec[];
   userFlow: { from: string; to: string; trigger: string }[];
   primaryBrandColor: string;
+  visualConfig?: VisualStyleConfig;
 }
 
 // 3. IoT & Embedded Prototype Spec
@@ -448,6 +484,7 @@ export interface IoTPrototypeModelSpec {
   components: HardwareComponentSpec[];
   wiringDiagram: { fromComponent: string; fromPin: string; toComponent: string; toPin: string; wireColor: string }[];
   telemetryStreamDemo: { sensor: string; unit: string; simulatedValues: number[] }[];
+  visualConfig?: VisualStyleConfig;
 }
 
 // 4. Industrial Facility Prototype Spec
@@ -468,6 +505,7 @@ export interface IndustrialLayoutModelSpec {
   facilityDimensions: { widthM: number; depthM: number; heightM: number };
   zones: FacilityZoneSpec[];
   logisticsWorkflow: string[];
+  visualConfig?: VisualStyleConfig;
 }
 
 // 5. Business Concept Spec
@@ -480,6 +518,7 @@ export interface BusinessConceptModelSpec {
     heroPitch: string;
     productTiers: { name: string; price: string; features: string[] }[];
   };
+  visualConfig?: VisualStyleConfig;
 }
 
 // Universal Model Spec Union
@@ -521,5 +560,6 @@ export interface CompleteBlueprint {
   visualPlan?: VisualPlan;
   modelSpecification?: UniversalModelSpec;
   visualDeliverables?: VisualDeliverablesBundle;
+  modificationHistory?: ModificationHistoryEntry[];
   createdAt: string;
 }

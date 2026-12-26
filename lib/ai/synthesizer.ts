@@ -1,5 +1,191 @@
-import { CompleteBlueprint } from "../types/blueprint";
+import { CompleteBlueprint, CivilBuildingModelSpec } from "../types/blueprint";
 import { planVisualDeliverables } from "./visualPlanner";
+import {
+  extractDomainCapabilities,
+  buildDomainEntities,
+  buildDomainArchitectureComponents,
+  buildArchitectureMermaid,
+  buildDatabaseArtifacts,
+  buildDomainWorkflowGraph,
+  buildDomainFeasibilityAndCost,
+  buildDomainRoadmap,
+  buildDomainCodeScaffold,
+} from "./domainBlueprintBuilder";
+
+interface PromptProfile {
+  slug: string;
+  primaryTable: string;
+  secondaryTable: string;
+  eventTable: string;
+  primaryLabel: string;
+  secondaryLabel: string;
+  eventLabel: string;
+  primaryRoute: string;
+  secondaryRoute: string;
+  schemaName: string;
+  metricKey: string;
+  sampleMetricValue: number;
+  workflow1Title: string;
+  workflow2Title: string;
+  starterApiFile: string;
+}
+
+function toSnakeCase(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "") || "domain_record";
+}
+
+function toPascalCase(input: string): string {
+  return input
+    .split(/[^a-zA-Z0-9]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join("") || "DomainRecord";
+}
+
+function buildPromptProfile(
+  title: string,
+  description: string,
+  domain: string,
+  flags: { isIoT: boolean; isAI: boolean; isHealthcare: boolean; isAgri: boolean; isFinTech: boolean }
+): PromptProfile {
+  const stopWords = new Set([
+    "build", "create", "design", "develop", "make", "want", "need", "with", "using", "for",
+    "and", "the", "that", "this", "from", "into", "system", "platform", "application", "app",
+    "software", "tool", "solution", "project", "based", "smart", "modern", "real", "time",
+    "realtime", "scalable", "dashboard", "portal", "service", "engine", "management",
+  ]);
+  const tokens = `${title} ${description}`
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !stopWords.has(w));
+  const uniqueTokens = Array.from(new Set(tokens));
+
+  const slug = toSnakeCase(title).slice(0, 28).replace(/_/g, "-");
+
+  if (flags.isFinTech) {
+    return {
+      slug,
+      primaryTable: "wallet_accounts",
+      secondaryTable: "ledger_transactions",
+      eventTable: "fraud_risk_events",
+      primaryLabel: "WALLET_ACCOUNTS",
+      secondaryLabel: "LEDGER_TRANSACTIONS",
+      eventLabel: "FRAUD_RISK_EVENTS",
+      primaryRoute: "/wallets/accounts",
+      secondaryRoute: "/ledger/transactions",
+      schemaName: "LedgerTransferSchema",
+      metricKey: "settlement_volume_usd",
+      sampleMetricValue: 14250.75,
+      workflow1Title: `Double-Entry Settlement Pipeline for ${title}`,
+      workflow2Title: "Real-Time AML & Fraud Scoring Escalation",
+      starterApiFile: "src/app/api/ledger/transfer/route.ts",
+    };
+  }
+  if (flags.isHealthcare) {
+    return {
+      slug,
+      primaryTable: "patient_profiles",
+      secondaryTable: "clinical_encounters",
+      eventTable: "vital_sign_alerts",
+      primaryLabel: "PATIENT_PROFILES",
+      secondaryLabel: "CLINICAL_ENCOUNTERS",
+      eventLabel: "VITAL_SIGN_ALERTS",
+      primaryRoute: "/patients/records",
+      secondaryRoute: "/encounters/triage",
+      schemaName: "ClinicalEncounterSchema",
+      metricKey: "spo2_saturation_pct",
+      sampleMetricValue: 98.2,
+      workflow1Title: `HIPAA Clinical Intake & Triage Pipeline for ${title}`,
+      workflow2Title: "Critical Vital Anomaly & Physician Paging Workflow",
+      starterApiFile: "src/app/api/encounters/triage/route.ts",
+    };
+  }
+  if (flags.isAgri) {
+    return {
+      slug,
+      primaryTable: "crop_field_zones",
+      secondaryTable: "soil_moisture_readings",
+      eventTable: "irrigation_valve_commands",
+      primaryLabel: "CROP_FIELD_ZONES",
+      secondaryLabel: "SOIL_MOISTURE_READINGS",
+      eventLabel: "IRRIGATION_VALVE_COMMANDS",
+      primaryRoute: "/agriculture/zones",
+      secondaryRoute: "/agriculture/soil-telemetry",
+      schemaName: "SoilTelemetryIngestSchema",
+      metricKey: "soil_moisture_pct",
+      sampleMetricValue: 42.6,
+      workflow1Title: `Crop Monitoring, Weather & Soil Irrigation Pipeline for ${title}`,
+      workflow2Title: "Automated Drip Valve Actuation & Drought Alert Workflow",
+      starterApiFile: "src/app/api/agriculture/soil-telemetry/route.ts",
+    };
+  }
+  if (flags.isIoT) {
+    const noun = uniqueTokens[0] || "device";
+    return {
+      slug,
+      primaryTable: `iot_${toSnakeCase(noun)}_devices`,
+      secondaryTable: "sensor_telemetry_streams",
+      eventTable: "firmware_ota_events",
+      primaryLabel: `IOT_${toSnakeCase(noun).toUpperCase()}_DEVICES`,
+      secondaryLabel: "SENSOR_TELEMETRY_STREAMS",
+      eventLabel: "FIRMWARE_OTA_EVENTS",
+      primaryRoute: "/iot/devices",
+      secondaryRoute: "/iot/telemetry",
+      schemaName: "DeviceTelemetrySchema",
+      metricKey: "edge_sensor_reading",
+      sampleMetricValue: 74.3,
+      workflow1Title: `MQTT Edge Device Ingestion & Protocol Pipeline for ${title}`,
+      workflow2Title: "Firmware OTA Rollout & Offline Edge Buffer Sync",
+      starterApiFile: "src/app/api/iot/telemetry/route.ts",
+    };
+  }
+  if (flags.isAI) {
+    const noun = uniqueTokens[0] || "inference";
+    return {
+      slug,
+      primaryTable: `${toSnakeCase(noun)}_datasets`,
+      secondaryTable: "inference_jobs",
+      eventTable: "model_evaluations",
+      primaryLabel: `${toSnakeCase(noun).toUpperCase()}_DATASETS`,
+      secondaryLabel: "INFERENCE_JOBS",
+      eventLabel: "MODEL_EVALUATIONS",
+      primaryRoute: `/${noun}/datasets`,
+      secondaryRoute: `/${noun}/predict`,
+      schemaName: `${toPascalCase(noun)}InferenceSchema`,
+      metricKey: "p95_inference_latency_ms",
+      sampleMetricValue: 38.4,
+      workflow1Title: `Prompt-to-Inference Vector Pipeline for ${title}`,
+      workflow2Title: "Model Drift Detection & Canary Rollback Workflow",
+      starterApiFile: `src/app/api/${noun}/predict/route.ts`,
+    };
+  }
+
+  const primaryWord = uniqueTokens[0] || "workspace";
+  const secondaryWord = uniqueTokens[1] || "activity";
+  const pSnake = toSnakeCase(primaryWord);
+  const sSnake = toSnakeCase(secondaryWord);
+  return {
+    slug,
+    primaryTable: `${pSnake}_items`,
+    secondaryTable: `${sSnake}_events`,
+    eventTable: `${pSnake}_audit_logs`,
+    primaryLabel: `${pSnake.toUpperCase()}_ITEMS`,
+    secondaryLabel: `${sSnake.toUpperCase()}_EVENTS`,
+    eventLabel: `${pSnake.toUpperCase()}_AUDIT_LOGS`,
+    primaryRoute: `/${primaryWord}/items`,
+    secondaryRoute: `/${primaryWord}/${secondaryWord}`,
+    schemaName: `${toPascalCase(primaryWord)}CreateSchema`,
+    metricKey: `${pSnake}_throughput`,
+    sampleMetricValue: 99.1,
+    workflow1Title: `${toPascalCase(primaryWord)} Lifecycle & Validation Pipeline`,
+    workflow2Title: `${toPascalCase(secondaryWord)} Event Dispatch & Recovery`,
+    starterApiFile: `src/app/api/${primaryWord}/route.ts`,
+  };
+}
 
 /**
  * Intelligent Domain-Specific Blueprint Synthesizer.
@@ -16,78 +202,160 @@ export function synthesizeBlueprint(
   timelineWeeks = 12
 ): CompleteBlueprint {
   const descLower = description.toLowerCase();
+  const domainLower = domain.toLowerCase();
 
-  // Detect domain traits and keywords
+  // Strict primary domain isolation: explicit technology domains never leak into Civil Engineering
+  const isExplicitCivilDomain =
+    domainLower.includes("construction") ||
+    domainLower.includes("architect") ||
+    domainLower.includes("civil");
+
+  const isExplicitTechDomain =
+    !isExplicitCivilDomain &&
+    (domainLower.includes("agri") ||
+      domainLower.includes("health") ||
+      domainLower.includes("biotech") ||
+      domainLower.includes("fintech") ||
+      domainLower.includes("blockchain") ||
+      domainLower.includes("artificial intelligence") ||
+      domainLower.includes("ai") ||
+      domainLower.includes("ml") ||
+      domainLower.includes("web") ||
+      domainLower.includes("cloud") ||
+      domainLower.includes("iot") ||
+      domainLower.includes("embedded") ||
+      domainLower.includes("mobile") ||
+      domainLower.includes("industrial") ||
+      domainLower.includes("business") ||
+      domainLower.includes("commerce") ||
+      domainLower.includes("saas"));
+
+  // Detect domain traits and keywords with strict isolation
   const isCivil =
-    domain.toLowerCase().includes("construction") ||
-    domain.toLowerCase().includes("architect") ||
-    domain.toLowerCase().includes("civil") ||
-    descLower.includes("house") ||
-    descLower.includes("home") ||
-    descLower.includes("villa") ||
-    descLower.includes("apartment") ||
-    descLower.includes("building") ||
-    descLower.includes("floor plan") ||
-    descLower.includes("elevation") ||
-    descLower.includes("bedroom") ||
-    descLower.includes("bhk") ||
-    descLower.includes("g+1") ||
-    descLower.includes("g+2") ||
-    descLower.includes("g+3") ||
-    descLower.includes("g + 2") ||
-    descLower.includes("g + 1") ||
-    descLower.includes("duplex") ||
-    descLower.includes("triplex") ||
-    descLower.includes("residential") ||
-    descLower.includes("sq ft") ||
-    descLower.includes("sqft");
+    isExplicitCivilDomain ||
+    (!isExplicitTechDomain &&
+      (descLower.includes("house") ||
+        descLower.includes("villa") ||
+        descLower.includes("apartment") ||
+        descLower.includes("floor plan") ||
+        descLower.includes("elevation") ||
+        descLower.includes("bedroom") ||
+        descLower.includes("bhk") ||
+        descLower.includes("g+1") ||
+        descLower.includes("g+2") ||
+        descLower.includes("g+3") ||
+        descLower.includes("g + 2") ||
+        descLower.includes("g + 1") ||
+        descLower.includes("duplex") ||
+        descLower.includes("triplex") ||
+        descLower.includes("residential") ||
+        descLower.includes("sq ft") ||
+        descLower.includes("sqft")));
 
-  const isIoT =
+  const isAgri =
     !isCivil &&
-    (domain.includes("IoT") ||
-      descLower.includes("sensor") ||
-      descLower.includes("hardware") ||
-      descLower.includes("esp32") ||
-      descLower.includes("raspberry") ||
-      descLower.includes("soil") ||
-      descLower.includes("moisture") ||
-      descLower.includes("irrigation"));
-
-  const isAI =
-    !isCivil &&
-    (domain.includes("AI") ||
-      descLower.includes("model") ||
-      descLower.includes("machine learning") ||
-      descLower.includes("neural") ||
-      descLower.includes("predict") ||
-      descLower.includes("cv") ||
-      descLower.includes("vision") ||
-      descLower.includes("nlp"));
+    (domainLower.includes("agri") ||
+      (!domainLower.includes("health") &&
+        !domainLower.includes("fintech") &&
+        (descLower.includes("farm") ||
+          descLower.includes("crop") ||
+          descLower.includes("irrigation") ||
+          descLower.includes("fertilizer") ||
+          descLower.includes("soil"))));
 
   const isHealthcare =
     !isCivil &&
-    (domain.includes("Health") ||
+    !isAgri &&
+    (domainLower.includes("health") ||
+      domainLower.includes("biotech") ||
       descLower.includes("patient") ||
       descLower.includes("doctor") ||
       descLower.includes("clinic") ||
       descLower.includes("medical") ||
       descLower.includes("hospital"));
 
-  const isAgri =
-    !isCivil &&
-    (domain.includes("Agri") ||
-      descLower.includes("farm") ||
-      descLower.includes("crop") ||
-      descLower.includes("irrigation") ||
-      descLower.includes("fertilizer"));
-
   const isFinTech =
     !isCivil &&
-    (domain.includes("FinTech") ||
+    !isAgri &&
+    !isHealthcare &&
+    (domainLower.includes("fintech") ||
+      domainLower.includes("blockchain") ||
       descLower.includes("payment") ||
       descLower.includes("crypto") ||
       descLower.includes("wallet") ||
+      descLower.includes("ledger") ||
       descLower.includes("transaction"));
+
+  const isIoT =
+    !isCivil &&
+    !isAgri &&
+    !isHealthcare &&
+    !isFinTech &&
+    (domainLower.includes("iot") ||
+      domainLower.includes("embedded") ||
+      descLower.includes("sensor") ||
+      descLower.includes("hardware") ||
+      descLower.includes("esp32") ||
+      descLower.includes("raspberry") ||
+      descLower.includes("mqtt"));
+
+  const isAI =
+    !isCivil &&
+    !isAgri &&
+    !isHealthcare &&
+    !isFinTech &&
+    !isIoT &&
+    (domainLower.includes("ai") ||
+      domainLower.includes("ml") ||
+      descLower.includes("model") ||
+      descLower.includes("machine learning") ||
+      descLower.includes("neural") ||
+      descLower.includes("predict") ||
+      descLower.includes("vision") ||
+      descLower.includes("nlp"));
+
+  const profile = buildPromptProfile(title, description, domain, {
+    isIoT,
+    isAI,
+    isHealthcare,
+    isAgri,
+    isFinTech,
+  });
+
+  const domainCaps = extractDomainCapabilities(title, description, domain);
+  const structuredEntities = !isCivil ? buildDomainEntities(domainCaps) : [];
+  if (!isCivil && structuredEntities.length >= 2) {
+    profile.primaryTable = structuredEntities[0].name;
+    profile.secondaryTable = structuredEntities[1].name;
+    if (structuredEntities[2]) {
+      profile.eventTable = structuredEntities[2].name;
+    }
+  }
+  const dynamicArchComponents = !isCivil
+    ? buildDomainArchitectureComponents(title, domain, domainCaps, structuredEntities)
+    : [];
+  const dynamicFeasibilityCost = !isCivil
+    ? buildDomainFeasibilityAndCost(title, domain, domainCaps, timelineWeeks)
+    : null;
+
+  // Synthesize Coordinated Visual Plan & Model Specification early so civil schemas match actual rooms
+  const { visualPlan, modelSpecification, visualDeliverables } = planVisualDeliverables(
+    title,
+    description,
+    domain
+  );
+  const civilSpec = isCivil && modelSpecification.type === "civil" ? (modelSpecification as CivilBuildingModelSpec) : null;
+  const civilRoomsSeed = civilSpec
+    ? civilSpec.floors
+        .flatMap((fl) =>
+          fl.rooms.slice(0, 3).map(
+            (rm) =>
+              `('${rm.id.toUpperCase()}', '${fl.name.replace(/'/g, "''")}', '${rm.name.replace(/'/g, "''")}', ${rm.width.toFixed(1)}, ${rm.depth.toFixed(1)}, 10.0, ${(rm.width * rm.depth).toFixed(1)}, '${(civilSpec.materials?.flooringPrimary || "Italian Statuario Marble").replace(/'/g, "''")}', '${(civilSpec.materials?.exteriorWalls || "Satin Luxury Emulsion").replace(/'/g, "''")}', 'Gypsum False Ceiling with LED Cove', true)`
+          )
+        )
+        .slice(0, 8)
+        .join(",\n")
+    : `('GF-LIV', 'Ground Floor', 'Living & Reception Hall', 11.0, 11.0, 10.0, 121.0, 'Italian Statuario Marble', 'Satin Emulsion with Timber Slats', 'Gypsum False Ceiling with LED Cove', true)`;
 
   // Determine Primary Technologies
   let feTech = "Next.js 15 (React 19, TypeScript, Tailwind CSS)";
@@ -534,101 +802,35 @@ export function synthesizeBlueprint(
       : {}),
   };
 
-  // Generate Stage 4: Architecture
-  const mermaidArch = `graph TB
-    subgraph ClientLayer ["Client Presentation Layer"]
-      UserWeb["Next.js Responsive Web App\\n(Desktop & Tablet)"]
-      UserMob["Progressive Web App\\n(Mobile Edge)"]
-    end
-
-    subgraph GatewayLayer ["Edge & API Gateway"]
-      CDN["Cloudflare Edge CDN & WAF"]
-      APIGateway["Fastify / Next.js Gateway\\n(JWT Validation & Rate Limit)"]
-    end
-
-    subgraph ServiceLayer ["Core Application Services"]
-      AuthSvc["Auth & RBAC Service"]
-      CoreSvc["Core Business Logic Engine"]
-      ${isAI ? 'AISvc["AI Inference & Vector Search Engine"]' : 'AnalyticsSvc["Analytics & Aggregation Service"]'}
-      NotificationSvc["Notification & Alert Worker"]
-    end
-
-    subgraph DataLayer ["Data & Storage Layer"]
-      PostgresDB[("PostgreSQL 16\\nPrimary ACID Database")]
-      RedisCache[("Redis 7.2\\nCache & Pub/Sub")]
-      ObjectStorage[("S3 / Cloud Storage\\nAssets & Reports")]
-    end
-
-    UserWeb --> CDN
-    UserMob --> CDN
-    CDN --> APIGateway
-    APIGateway --> AuthSvc
-    APIGateway --> CoreSvc
-    ${isAI ? 'CoreSvc --> AISvc' : 'CoreSvc --> AnalyticsSvc'}
-    CoreSvc --> NotificationSvc
-    CoreSvc --> PostgresDB
-    CoreSvc --> RedisCache
-    AuthSvc --> PostgresDB
-    ${isAI ? 'AISvc --> PostgresDB' : 'AnalyticsSvc --> PostgresDB'}
-    NotificationSvc --> ObjectStorage`;
+  // Generate Stage 4: Architecture (derived from structured components)
+  const mermaidArch = isCivil
+    ? `graph TB
+    Site["Civil Site"] --> Super["RCC Frame"]`
+    : buildArchitectureMermaid(dynamicArchComponents);
 
   const architecture = {
-    overview: `The system adopts a high-performance ${archStyle}. Client traffic enters via an Edge CDN and WAF, which terminates TLS 1.3 and protects against DDoS attacks. Verified requests pass through an API Gateway responsible for JWT token validation, rate-limiting, and request routing to core business services. Data is persisted in PostgreSQL with Redis serving sub-millisecond hot caches.`,
+    overview: `The system adopts a high-performance ${archStyle} tailored for ${title} (${domain}). Verified requests pass through the gateway layer into domain-specific processing services and persistence stores.`,
     diagramMermaid: mermaidArch,
-    components: [
-      {
-        id: "comp-1",
-        name: "Next.js Presentation Front",
-        type: "Client" as const,
-        description: "Responsive web client delivering real-time dashboards, voice-to-text input, and 3D telemetry visualization.",
-        technologies: ["Next.js 15", "React 19", "Tailwind CSS", "Framer Motion"],
-        connectsTo: ["Edge Gateway"],
-      },
-      {
-        id: "comp-2",
-        name: "Edge API Gateway",
-        type: "Gateway" as const,
-        description: "Validates incoming Bearer tokens, applies token-bucket rate limiting, and routes requests.",
-        technologies: ["Node.js", "Zod", "CORS", "Helmet"],
-        connectsTo: ["Auth Service", "Core Engine", "Redis Cache"],
-      },
-      {
-        id: "comp-3",
-        name: "Core Business Engine",
-        type: "Service" as const,
-        description: "Executes domain logic, orchestrates data validation, and manages operational state transitions.",
-        technologies: ["TypeScript", "Prisma ORM"],
-        connectsTo: ["PostgreSQL Database", "Redis Cache", "Notification Worker"],
-      },
-      {
-        id: "comp-4",
-        name: "PostgreSQL Primary Datastore",
-        type: "Database" as const,
-        description: "ACID-compliant relational store with foreign key constraints, connection pooling, and automated backups.",
-        technologies: ["PostgreSQL 16", "PgBouncer"],
-        connectsTo: [],
-      },
-      {
-        id: "comp-5",
-        name: "Redis In-Memory Bus",
-        type: "Cache" as const,
-        description: "High-speed caching for active sessions, websocket presence, and publish/subscribe alert channels.",
-        technologies: ["Redis 7.2", "Upstash"],
-        connectsTo: [],
-      },
-      ...(isAI
-        ? [
-            {
-              id: "comp-6",
-              name: "AI Inference & Embeddings Worker",
-              type: "AI Engine" as const,
-              description: "Executes model inference and vector similarity lookups for predictive analytics.",
-              technologies: ["Python 3.11", "PyTorch", "pgvector"],
-              connectsTo: ["PostgreSQL Database"],
-            },
-          ]
-        : []),
-    ],
+    components: isCivil
+      ? [
+          {
+            id: "comp-civil-1",
+            name: "Parametric Architectural Engine",
+            type: "Service" as const,
+            description: "Computes floor spatial zoning and structural schedules.",
+            technologies: ["TypeScript", "CAD Geometry"],
+            connectsTo: ["Civil BoQ Store"],
+          },
+          {
+            id: "comp-civil-2",
+            name: "Civil BoQ Store",
+            type: "Database" as const,
+            description: "Stores room schedules and quantities.",
+            technologies: ["PostgreSQL"],
+            connectsTo: [],
+          },
+        ]
+      : dynamicArchComponents,
     communicationProtocols: [
       "HTTPS / TLS 1.3 for all REST API endpoints",
       "WebSockets (WSS) / Server-Sent Events (SSE) for real-time telemetry streaming",
@@ -692,18 +894,14 @@ CREATE TABLE civil_bill_of_quantities (
 
 -- Seed Schedule Data
 INSERT INTO room_schedule VALUES
-('GF-LIV', 'Ground Floor', 'Living & Reception Hall', 11.0, 11.0, 10.0, 121.0, 'Italian Statuario Marble', 'Satin Emulsion with Timber Slats', 'Gypsum False Ceiling with LED Cove', true),
-('GF-KIT', 'Ground Floor', 'Modular Kitchen & Dining', 11.0, 6.0, 10.0, 66.0, 'Anti-Skid Vitrified Tile', 'Glazed Ceramic Dado Tiles', 'Moisture-Resistant Ceiling', true),
-('FF-LOUNG', 'First Floor', 'Family Lounge & Media', 11.0, 10.0, 10.0, 110.0, 'Hardwood Oak Flooring', 'Textured Accent Wall', 'Flush Ceiling with Downlights', true),
-('SF-MAST', 'Second Floor', 'Master Bedroom Suite', 11.0, 11.0, 10.0, 121.0, 'Teak Wood Plank Flooring', 'Zero-VOC Luxury Emulsion', 'Acoustic Ceiling Treatment', true),
-('TF-ROOF', 'Terrace', 'Rooftop Sky Lounge', 18.0, 15.0, 3.5, 270.0, 'Weatherproof Mosaic Tiles', 'Parapet Wall with Water-shield', 'Open Pergola Louvers', false);
+${civilRoomsSeed};
 `
-    : `-- Generated Database DDL for ${title}
--- Engine: PostgreSQL 16+
+    : `-- Generated Prompt-Grounded Database DDL for ${title}
+-- Domain: ${domain} | Engine: PostgreSQL 16+
 
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
--- 1. Users & Authentication
+-- 1. Users & Role-Based Access Control
 CREATE TABLE users (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     email VARCHAR(255) UNIQUE NOT NULL,
@@ -711,53 +909,47 @@ CREATE TABLE users (
     full_name VARCHAR(150) NOT NULL,
     role VARCHAR(50) DEFAULT 'MEMBER' CHECK (role IN ('ADMIN', 'OPERATOR', 'MEMBER')),
     is_active BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX idx_users_email ON users(email);
 
--- 2. Core Project Records
-CREATE TABLE projects (
+-- 2. Primary Domain Entities (${profile.primaryTable})
+CREATE TABLE ${profile.primaryTable} (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     title VARCHAR(200) NOT NULL,
-    description TEXT NOT NULL,
+    domain_context TEXT NOT NULL,
     status VARCHAR(50) DEFAULT 'ACTIVE' CHECK (status IN ('DRAFT', 'ACTIVE', 'ARCHIVED')),
-    metadata JSONB DEFAULT '{}'::jsonb,
+    config JSONB DEFAULT '{}'::jsonb,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX idx_projects_user_id ON projects(user_id);
-CREATE INDEX idx_projects_status ON projects(status);
+CREATE INDEX idx_${profile.primaryTable}_owner ON ${profile.primaryTable}(owner_id);
+CREATE INDEX idx_${profile.primaryTable}_status ON ${profile.primaryTable}(status);
 
--- 3. Telemetry & Entity Data Stream
-CREATE TABLE telemetry_records (
+-- 3. Operational Stream & Events (${profile.secondaryTable})
+CREATE TABLE ${profile.secondaryTable} (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    metric_type VARCHAR(100) NOT NULL,
+    entity_id UUID NOT NULL REFERENCES ${profile.primaryTable}(id) ON DELETE CASCADE,
+    metric_key VARCHAR(100) NOT NULL DEFAULT '${profile.metricKey}',
     numeric_value DOUBLE PRECISION NOT NULL,
     payload JSONB DEFAULT '{}'::jsonb,
     recorded_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX idx_telemetry_project_metric ON telemetry_records(project_id, metric_type);
-CREATE INDEX idx_telemetry_recorded_at ON telemetry_records(recorded_at DESC);
+CREATE INDEX idx_${profile.secondaryTable}_entity ON ${profile.secondaryTable}(entity_id, recorded_at DESC);
 
--- 4. Audit & Alert Logs
-CREATE TABLE audit_logs (
+-- 4. Compliance & Audit Trail (${profile.eventTable})
+CREATE TABLE ${profile.eventTable} (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    actor_id UUID REFERENCES users(id) ON DELETE SET NULL,
     action VARCHAR(100) NOT NULL,
-    entity_name VARCHAR(100) NOT NULL,
-    entity_id UUID,
-    ip_address VARCHAR(45),
+    target_table VARCHAR(100) NOT NULL DEFAULT '${profile.primaryTable}',
+    target_id UUID,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
-
-CREATE INDEX idx_audit_logs_user_id ON audit_logs(user_id);
-CREATE INDEX idx_audit_logs_action ON audit_logs(action);
 `;
 
   const mermaidEr = isCivil
@@ -794,45 +986,41 @@ CREATE INDEX idx_audit_logs_action ON audit_logs(action);
         float total_amount_usd
     }`
     : `erDiagram
-    USERS ||--o{ PROJECTS : owns
-    PROJECTS ||--o{ TELEMETRY_RECORDS : generates
-    USERS ||--o{ AUDIT_LOGS : performs
+    USERS ||--o{ ${profile.primaryLabel} : owns
+    ${profile.primaryLabel} ||--o{ ${profile.secondaryLabel} : produces
+    USERS ||--o{ ${profile.eventLabel} : triggers
 
     USERS {
         uuid id PK
         string email UK
-        string password_hash
         string full_name
         string role
-        boolean is_active
         timestamp created_at
     }
 
-    PROJECTS {
+    ${profile.primaryLabel} {
         uuid id PK
-        uuid user_id FK
+        uuid owner_id FK
         string title
-        text description
+        text domain_context
         string status
-        jsonb metadata
-        timestamp created_at
+        jsonb config
     }
 
-    TELEMETRY_RECORDS {
+    ${profile.secondaryLabel} {
         uuid id PK
-        uuid project_id FK
-        string metric_type
+        uuid entity_id FK
+        string metric_key
         float numeric_value
         jsonb payload
         timestamp recorded_at
     }
 
-    AUDIT_LOGS {
+    ${profile.eventLabel} {
         uuid id PK
-        uuid user_id FK
+        uuid actor_id FK
         string action
-        string entity_name
-        uuid entity_id
+        string target_table
         timestamp created_at
     }`;
 
@@ -884,54 +1072,7 @@ CREATE INDEX idx_audit_logs_action ON audit_logs(action);
           "CREATE INDEX idx_opening_category ON door_window_schedule(category) for joinery procurement",
         ],
       }
-    : {
-        databaseType: "Relational (PostgreSQL/MySQL)" as const,
-        diagramMermaid: mermaidEr,
-        sqlSchema,
-        entities: [
-          {
-            name: "users",
-            description: "Stores authorized user credentials, security role, and profile information.",
-            fields: [
-              { name: "id", type: "UUID", isPrimary: true, description: "Primary unique identifier" },
-              { name: "email", type: "VARCHAR(255)", isNullable: false, description: "Unique account email address" },
-              { name: "password_hash", type: "VARCHAR(255)", isNullable: false, description: "Argon2id password hash" },
-              { name: "role", type: "VARCHAR(50)", description: "Role-based access level" },
-              { name: "created_at", type: "TIMESTAMPTZ", description: "Account creation timestamp" },
-            ],
-            relations: ["1-to-many with projects", "1-to-many with audit_logs"],
-          },
-          {
-            name: "projects",
-            description: "Primary workspace container for the user's domain instances.",
-            fields: [
-              { name: "id", type: "UUID", isPrimary: true, description: "Unique project ID" },
-              { name: "user_id", type: "UUID", isForeign: true, description: "Owner user ID" },
-              { name: "title", type: "VARCHAR(200)", description: "Project title" },
-              { name: "status", type: "VARCHAR(50)", description: "Lifecycle status" },
-              { name: "metadata", type: "JSONB", description: "Dynamic configuration and properties" },
-            ],
-            relations: ["Belongs to users", "1-to-many with telemetry_records"],
-          },
-          {
-            name: "telemetry_records",
-            description: "High-frequency operational metrics, sensor streams, or analytics events.",
-            fields: [
-              { name: "id", type: "UUID", isPrimary: true, description: "Record ID" },
-              { name: "project_id", type: "UUID", isForeign: true, description: "Associated project" },
-              { name: "metric_type", type: "VARCHAR(100)", description: "Metric identifier" },
-              { name: "numeric_value", type: "DOUBLE PRECISION", description: "Quantified metric value" },
-              { name: "recorded_at", type: "TIMESTAMPTZ", description: "Time of measurement" },
-            ],
-            relations: ["Belongs to projects"],
-          },
-        ],
-        indexRecommendations: [
-          "CREATE INDEX idx_users_email ON users(email) for sub-1ms login lookups",
-          "CREATE INDEX idx_telemetry_time ON telemetry_records(project_id, recorded_at DESC) for lightning-fast chart rendering",
-          "CREATE INDEX idx_audit_logs_user ON audit_logs(user_id) for security review speed",
-        ],
-      };
+    : buildDatabaseArtifacts(title, domain, structuredEntities);
 
   // Generate Stage 6: API Specifications
   const apiSpecs = isCivil
@@ -995,18 +1136,18 @@ CREATE INDEX idx_audit_logs_action ON audit_logs(action);
           },
           {
             method: "GET" as const,
-            path: "/projects",
-            summary: "Retrieve paginated list of projects with filtering by domain and status",
+            path: profile.primaryRoute,
+            summary: `Retrieve paginated ${profile.primaryTable} records for ${title}`,
             authRequired: true,
             responseBodySchema: `{\n  "data": [\n    {\n      "id": "uuid",\n      "title": "${title}",\n      "status": "ACTIVE",\n      "createdAt": "2026-10-28T00:00:00Z"\n    }\n  ],\n  "total": 1,\n  "page": 1\n}`,
             errorCodes: [{ code: 401, description: "Unauthorized access token" }],
           },
           {
             method: "POST" as const,
-            path: "/projects",
-            summary: "Create a new project workspace and trigger initial synthesis",
+            path: profile.primaryRoute,
+            summary: `Create a new ${profile.primaryTable} record for ${domain}`,
             authRequired: true,
-            requestBodySchema: `{\n  "title": "${title}",\n  "description": "${description.slice(0, 100)}",\n  "domain": "${domain}"\n}`,
+            requestBodySchema: `{\n  "title": "${title}",\n  "domainContext": "${description.slice(0, 100).replace(/"/g, '\\"')}",\n  "domain": "${domain}"\n}`,
             responseBodySchema: `{\n  "id": "uuid",\n  "status": "INITIALIZED",\n  "createdAt": "2026-10-28T00:00:00Z"\n}`,
             errorCodes: [
               { code: 400, description: "Validation failure on input fields" },
@@ -1015,53 +1156,27 @@ CREATE INDEX idx_audit_logs_action ON audit_logs(action);
           },
           {
             method: "POST" as const,
-            path: "/telemetry/ingest",
-            summary: "Ingest batch telemetry or event records with schema validation",
+            path: profile.secondaryRoute,
+            summary: `Ingest & process ${profile.secondaryTable} events (${profile.metricKey})`,
             authRequired: true,
-            requestBodySchema: `{\n  "projectId": "uuid",\n  "records": [\n    {\n      "metricType": "status_heartbeat",\n      "value": 98.4,\n      "timestamp": "2026-10-28T12:00:00Z"\n    }\n  ]\n}`,
+            requestBodySchema: `{\n  "entityId": "uuid",\n  "events": [\n    {\n      "metricKey": "${profile.metricKey}",\n      "value": ${profile.sampleMetricValue},\n      "timestamp": "2026-10-28T12:00:00Z"\n    }\n  ]\n}`,
             responseBodySchema: `{\n  "success": true,\n  "ingestedCount": 1\n}`,
             errorCodes: [
-              { code: 400, description: "Invalid metric value format" },
-              { code: 403, description: "Forbidden - user does not own project" },
+              { code: 400, description: "Invalid payload format" },
+              { code: 403, description: "Forbidden - user does not own entity" },
             ],
           },
         ],
       };
 
-  // Generate Stage 7: Workflows
-  const mermaidFlowchart = isCivil
-    ? `flowchart TD
+  // Generate Stage 7: Workflows (derived from structured process graph)
+  const workflows = isCivil
+    ? {
+        diagramMermaid: `flowchart TD
     SiteMobilization([1. Site Mobilization & Soil Testing]) --> Excavation[2. Earthwork & Footing Excavation]
     Excavation --> Substructure[3. RCC Column Footings & Plinth Beams]
     Substructure --> Superstructure[4. RCC Slab Casting G + 1 + 2 + Terrace]
-    Superstructure --> Masonry[5. AAC Block Perimeter & Partition Masonry]
-    Masonry --> MEP[6. Concealed Plumbing, Electrical & HVAC Rough-ins]
-    MEP --> Plastering[7. Internal Gypsum Plaster & External Sand-Face Stucco]
-    Plastering --> Finishes[8. Flooring, Door/Window Joinery, Paint & Handover]
-    Finishes --> Ready([Ready for Occupancy])`
-    : `flowchart TD
-    Start([User Initiates Action]) --> InputCheck{Input Valid?}
-    InputCheck -- No --> ShowError[Return 400 Validation Error]
-    ShowError --> Retry([User Corrects Input])
-
-    InputCheck -- Yes --> AuthCheck{JWT Valid & Permitted?}
-    AuthCheck -- No --> AuthFail[Return 401 / 403 Forbidden]
-
-    AuthCheck -- Yes --> Ingest[Ingest & Process Request]
-    Ingest --> WriteDB[(Persist to PostgreSQL)]
-    WriteDB --> CacheUpdate[(Invalidate Redis Cache)]
-    CacheUpdate --> TriggerEvent[Emit Async Event to Bus]
-
-    TriggerEvent --> AlertCheck{Threshold Breached?}
-    AlertCheck -- Yes --> DispatchAlert[Send Real-Time Push Notification & Webhook]
-    AlertCheck -- No --> LogAudit[Log Audit Record]
-    DispatchAlert --> LogAudit
-
-    LogAudit --> ReturnSuccess([Return 200 OK Response to Client])`;
-
-  const workflows = isCivil
-    ? {
-        diagramMermaid: mermaidFlowchart,
+    Superstructure --> Ready([Ready for Occupancy])`,
         workflows: [
           {
             id: "CONST-001",
@@ -1069,63 +1184,16 @@ CREATE INDEX idx_audit_logs_action ON audit_logs(action);
             description: "Phased column and floor slab casting sequence conforming to IS 456 / IBC code standards.",
             steps: [
               "Erect precision steel shuttering and scaffolding with laser leveling",
-              "Tie Fe 500D TMT reinforcement rebars with specified concrete cover spacers (25mm slab, 40mm column)",
-              "Place electrical fan boxes and conduit drop pipes before pour",
-              "Pour M25 / M30 grade Ready-Mix Concrete with needle vibrator compaction",
-              "Maintain continuous wet pond curing for 14 days minimum",
-            ],
-          },
-          {
-            id: "CONST-002",
-            title: "Finishing, Glazing & Smart Joinery Installation",
-            description: "Interior dry-construction, marble installation, and acoustic window fitting.",
-            steps: [
-              "Apply 2-coat crystalline waterproofing slurry on all sunken bathroom slabs and open terrace",
-              "Install UPVC / thermal-break aluminum soundproof window frames with expanding foam anchor seal",
-              "Lay Italian Statuario marble in living zones and teak laminate planks in bedroom suites",
-              "Install biometric pivot entrance door and smart lighting bus controllers",
+              "Tie Fe 500D TMT reinforcement rebars with specified concrete cover spacers",
+              "Pour M25 / M30 grade Ready-Mix Concrete and maintain wet pond curing",
             ],
           },
         ],
         errorRecoveryPaths: [
-          "Honeycombing or segregation detected after formwork de-shuttering: Chipping down to sound concrete and pressure grouting with non-shrink polymer repair mortar.",
-          "Groundwater seepage encountered during foundation excavation: Deploy submersible dewatering pumps and apply perimeter bentonite waterproofing slurry.",
-          "Curing crack prevention: Apply hessian cloth wet wrapping with continuous mist sprays.",
+          "Honeycombing detected after de-shuttering: pressure grouting with non-shrink polymer repair mortar.",
         ],
       }
-    : {
-        diagramMermaid: mermaidFlowchart,
-        workflows: [
-          {
-            id: "WF-001",
-            title: "End-to-End Ingestion & Processing Pipeline",
-            description: "The primary lifecycle when client sends telemetry or operational commands.",
-            steps: [
-              "Client signs request with Bearer JWT token and posts JSON payload",
-              "API Gateway checks rate limits and executes Zod schema validation",
-              "Engine commits record to PostgreSQL with ACID isolation",
-              "Redis hot cache is updated and WebSocket notification is dispatched",
-              "Audit logger writes tamper-evident entry to security log",
-            ],
-          },
-          {
-            id: "WF-002",
-            title: "Automated Incident Escalation Workflow",
-            description: "Triggered whenever an anomaly or threshold violation is detected.",
-            steps: [
-              "Worker evaluates incoming data against user-defined alert policies",
-              "If anomaly persists for > 2 evaluation cycles, incident is opened",
-              "Alert engine dispatches high-priority webhook to Slack/Email",
-              "Dashboard displays visual warning banner with 1-click remediation action",
-            ],
-          },
-        ],
-        errorRecoveryPaths: [
-          "Database connection drop: Connection pool auto-reconnects with exponential backoff (1s, 2s, 4s, max 30s).",
-          "Network timeout during external API dispatch: Request payload moves to dead-letter queue (DLQ) for automated retry up to 5 times.",
-          "Client offline state: Local IndexedDB queue buffers user edits and synchronizes automatically upon reconnect.",
-        ],
-      };
+    : buildDomainWorkflowGraph(title, domainCaps, structuredEntities);
 
   // Generate Stage 8: AI/ML Pipeline (if relevant)
   let aiMlPipeline = undefined;
@@ -1178,236 +1246,68 @@ CREATE INDEX idx_audit_logs_action ON audit_logs(action);
     };
   }
 
-  // Generate Stage 9: Feasibility Analysis
-  const feasibility = {
-    overallScore: 88,
-    technicalFeasibility: {
-      score: 92,
-      rationale: "All architectural components rely on proven, production-hardened open-source software (Next.js, PostgreSQL, Redis, Docker). No unproven scientific breakthroughs are required.",
-    },
-    financialFeasibility: {
-      score: 85,
-      rationale: "Initial MVP infrastructure costs are under $100/month on modern cloud PaaS. Unit economics improve significantly as user volume grows.",
-    },
-    operationalFeasibility: {
-      score: 87,
-      rationale: "Clear user roles, automated CI/CD pipelines, and intuitive UI allow small engineering teams (2-4 developers) to deploy and maintain the platform.",
-    },
-    majorRisks: [
-      {
-        risk: "Third-party API rate limits or latency spikes during peak user traffic",
-        severity: "Medium" as const,
-        mitigation: "Implement Redis token caching and asynchronous background queuing with Celery/BullMQ.",
-      },
-      {
-        risk: "Data privacy regulations (GDPR/HIPAA) compliance overhead",
-        severity: "High" as const,
-        mitigation: "Enforce strict row-level encryption, automated audit logs, and clear user data retention policies from day one.",
-      },
-      {
-        risk: "Scope creep causing timeline delays beyond initial milestones",
-        severity: "Medium" as const,
-        mitigation: "Strictly adhere to the 4-phase MVP roadmap defined in Stage 11; defer non-critical features to v2.0.",
-      },
-    ],
-  };
-
-  // Generate Stage 10: Cost & Resource Estimation
-  const costEstimation = {
-    estimatedDevWeeks: timelineWeeks,
-    teamRequirements: [
-      { role: "Lead Full-Stack AI Engineer", count: 1, responsibilities: "System architecture, API design, AI integration, and core backend logic" },
-      { role: "Frontend UI/UX Developer", count: 1, responsibilities: "Next.js pages, responsive dashboards, interactive 3D elements, and voice controls" },
-      { role: "QA & DevOps Engineer (Part-Time)", count: 1, responsibilities: "CI/CD setup, Docker containerization, security testing, and automated test suites" },
-    ],
-    infrastructureCostMonthly: [
-      { service: "Managed PostgreSQL (Supabase / AWS RDS)", estimatedCostUsd: "$25 - $45", tier: "Production - 2 vCPU, 4GB RAM, Automated Backups" },
-      { service: "Redis Cache (Upstash / ElastiCache)", estimatedCostUsd: "$10 - $20", tier: "Standard Serverless" },
-      { service: "Application Hosting (Vercel Pro / Railway)", estimatedCostUsd: "$20 - $40", tier: "Team Tier with global edge routing" },
-      { service: "Object Storage & CDN (AWS S3 + Cloudflare)", estimatedCostUsd: "$5 - $15", tier: "Standard pay-as-you-go" },
-      ...(isAI ? [{ service: "AI Model Inference / LLM API credits", estimatedCostUsd: "$30 - $70", tier: "Usage-based tier" }] : []),
-    ],
-    totalEstimatedMonthlyCloud: isAI ? "$90 - $190 / month" : "$60 - $120 / month",
-  };
-
-  // Generate Stage 11: Roadmap
-  const phase1Weeks = Math.max(2, Math.round(timelineWeeks * 0.25));
-  const phase2Weeks = Math.max(3, Math.round(timelineWeeks * 0.35));
-  const phase3Weeks = Math.max(2, Math.round(timelineWeeks * 0.25));
-  const phase4Weeks = Math.max(1, timelineWeeks - (phase1Weeks + phase2Weeks + phase3Weeks));
-
-  const roadmap = {
-    totalWeeks: timelineWeeks,
-    phases: [
-      {
-        phase: 1,
-        name: "Foundation, Schema & Authentication",
-        durationWeeks: phase1Weeks,
-        milestones: ["Repository initialized with TypeScript and Tailwind", "Prisma ORM schema migrated to PostgreSQL", "User authentication and RBAC operational"],
-        tasks: [
-          "Setup Next.js 15 repository with strict TypeScript and ESLint rules",
-          "Design database models and execute initial Prisma migrations",
-          "Implement JWT authentication, login/signup UI, and protected route middleware",
-          "Configure Docker Compose environment for local development",
+  // Generate Stage 9 & 10: Project-Specific Feasibility & Cost Estimation
+  const feasibility = dynamicFeasibilityCost
+    ? dynamicFeasibilityCost.feasibility
+    : {
+        overallScore: 86,
+        technicalFeasibility: { score: 90, rationale: "Proven structural & CAD methodology." },
+        financialFeasibility: { score: 84, rationale: "Costed against standard market rates." },
+        operationalFeasibility: { score: 85, rationale: "Standardized site supervision." },
+        majorRisks: [
+          { risk: "Material price volatility", severity: "Medium" as const, mitigation: "Lock supplier rate contracts early." },
         ],
-        deliverables: ["Working auth system", "Local Docker environment", "Database migrations"],
-      },
-      {
-        phase: 2,
-        name: "Core Domain Logic & Ingestion Engine",
-        durationWeeks: phase2Weeks,
-        milestones: ["Telemetry / data ingestion endpoints live", "Real-time dashboard rendering data streams", "Notification rules engine active"],
-        tasks: [
-          "Build RESTful API endpoints for primary entity CRUD and telemetry ingestion",
-          "Implement Redis pub/sub and WebSocket streaming connection for live metrics",
-          "Construct responsive dashboard with charts, data tables, and status pills",
-          ...(isAI ? ["Integrate AI inference pipeline and model evaluation service"] : []),
-        ],
-        deliverables: ["Ingestion API", "Interactive live dashboard", "Alert engine"],
-      },
-      {
-        phase: 3,
-        name: "Security Hardening, Optimization & Testing",
-        durationWeeks: phase3Weeks,
-        milestones: ["End-to-end automated test suite passing", "Security audit clean", "P95 latency benchmark under 200ms"],
-        tasks: [
-          "Write comprehensive integration tests covering auth, APIs, and edge cases",
-          "Apply rate limiting, CORS restrictions, and audit logging to all sensitive routes",
-          "Optimize database query execution plans and add recommended indexes",
-          "Conduct penetration testing and resolve identified CVEs",
-        ],
-        deliverables: ["Automated test suite", "Security audit report", "Performance benchmarks"],
-      },
-      {
-        phase: 4,
-        name: "Cloud Deployment & Production Launch",
-        durationWeeks: Math.max(1, phase4Weeks),
-        milestones: ["Zero-downtime CI/CD pipeline active", "Production environment deployed", "Documentation and runbooks finalized"],
-        tasks: [
-          "Configure GitHub Actions pipeline for automated builds and deployment",
-          "Provision managed cloud database, Redis cluster, and DNS records",
-          "Perform smoke tests in staging environment and switch DNS to live traffic",
-          "Publish developer documentation and API reference manual",
-        ],
-        deliverables: ["Live production deployment", "CI/CD pipeline", "API documentation"],
-      },
-    ],
-  };
+      };
 
-  // Generate Stage 12: Code Scaffold
-  const codeScaffold = {
-    fileTree: `${title.toLowerCase().replace(/[^a-z0-9]/g, "-")}/
-├── src/
-│   ├── app/
-│   │   ├── api/
-│   │   │   ├── auth/route.ts
-│   │   │   ├── projects/route.ts
-│   │   │   └── telemetry/route.ts
-│   │   ├── dashboard/page.tsx
-│   │   ├── layout.tsx
-│   │   └── page.tsx
-│   ├── components/
-│   │   ├── DashboardView.tsx
-│   │   ├── TelemetryChart.tsx
-│   │   └── AlertBanner.tsx
-│   ├── lib/
-│   │   ├── db.ts
-│   │   ├── auth.ts
-│   │   └── validation.ts
-│   └── types/
-│       └── index.ts
-├── prisma/
-│   └── schema.prisma
-├── docker-compose.yml
-├── Dockerfile
-├── .env.example
-├── README.md
-├── package.json
-└── tsconfig.json`,
-    starterFiles: [
-      {
-        path: "src/lib/validation.ts",
-        purpose: "Zod input schemas for runtime safety across all incoming API requests.",
-        content: `import { z } from 'zod';
+  const costEstimation = dynamicFeasibilityCost
+    ? dynamicFeasibilityCost.costEstimation
+    : {
+        estimatedDevWeeks: timelineWeeks,
+        teamRequirements: [{ role: "Civil & CAD Lead", count: 1, responsibilities: "Structural & site supervision" }],
+        infrastructureCostMonthly: [{ service: "CAD Cloud Storage", estimatedCostUsd: "$20", tier: "Standard" }],
+        totalEstimatedMonthlyCloud: "$20 / month",
+      };
 
-export const TelemetryIngestSchema = z.object({
-  projectId: z.string().uuid(),
-  metricType: z.string().min(1).max(100),
-  value: z.number(),
-  payload: z.record(z.any()).optional().default({}),
-  recordedAt: z.string().datetime().optional()
-});
-
-export type TelemetryIngestInput = z.infer<typeof TelemetryIngestSchema>;
-`,
-      },
-      {
-        path: "src/app/api/telemetry/route.ts",
-        purpose: "High-performance route handler for ingesting telemetry records with ACID safety.",
-        content: `import { NextRequest, NextResponse } from 'next/server';
-import { TelemetryIngestSchema } from '@/lib/validation';
-import { prisma } from '@/lib/db';
-
-export async function POST(req: NextRequest) {
-  try {
-    const json = await req.json();
-    const parsed = TelemetryIngestSchema.parse(json);
-
-    const record = await prisma.telemetryRecord.create({
-      data: {
-        projectId: parsed.projectId,
-        metricType: parsed.metricType,
-        numericValue: parsed.value,
-        payload: JSON.stringify(parsed.payload),
-      }
-    });
-
-    return NextResponse.json({ success: true, id: record.id }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message || 'Validation failed' }, { status: 400 });
+  if (dynamicFeasibilityCost && !isCivil) {
+    summary.assumptions = dynamicFeasibilityCost.assumptions;
   }
-}
-`,
-      },
-      {
-        path: "README.md",
-        purpose: "Complete project setup, local execution, and production deployment guide.",
-        content: `# ${title}
 
-> ${summary.tagline}
+  // Generate Stage 11: Dependency-Driven Roadmap
+  const roadmap = !isCivil
+    ? buildDomainRoadmap(title, domainCaps, structuredEntities, apiSpecs.endpoints, timelineWeeks)
+    : {
+        totalWeeks: timelineWeeks,
+        phases: [
+          {
+            phase: 1,
+            name: "Site & Structural Planning",
+            durationWeeks: Math.max(2, Math.round(timelineWeeks * 0.5)),
+            milestones: ["Soil test & CAD plans approved"],
+            tasks: ["Complete geotechnical survey and structural drawings"],
+            deliverables: ["Sanction drawings"],
+          },
+          {
+            phase: 2,
+            name: "Construction & Handover",
+            durationWeeks: Math.max(2, timelineWeeks - Math.max(2, Math.round(timelineWeeks * 0.5))),
+            milestones: ["Superstructure & MEP complete"],
+            tasks: ["Execute RCC framing, masonry, and finishes"],
+            deliverables: ["Occupancy handover"],
+          },
+        ],
+      };
 
-## Quickstart
-
-1. **Install Dependencies:**
-   \`\`\`bash
-   npm install
-   \`\`\`
-
-2. **Configure Environment:**
-   \`\`\`bash
-   cp .env.example .env
-   \`\`\`
-
-3. **Run Database Migrations:**
-   \`\`\`bash
-   npx prisma migrate dev --name init
-   \`\`\`
-
-4. **Start Development Server:**
-   \`\`\`bash
-   npm run dev
-   \`\`\`
-   Open [http://localhost:3000](http://localhost:3000) to view the application.
-`,
-      },
-    ],
-    setupCommands: [
-      "npm install",
-      "cp .env.example .env",
-      "npx prisma db push",
-      "npm run dev",
-    ],
-  };
+  // Generate Stage 12: Multi-File Project-Specific Starter Code
+  const codeScaffold = !isCivil
+    ? buildDomainCodeScaffold(title, domain, domainCaps, structuredEntities, apiSpecs.endpoints, profile)
+    : {
+        fileTree: `${profile.slug}/\n├── package.json\n└── README.md`,
+        starterFiles: [
+          { path: "package.json", purpose: "Project manifest", content: `{\n  "name": "${profile.slug}",\n  "version": "1.0.0"\n}` },
+          { path: "README.md", purpose: "Documentation", content: `# ${title}\n\n${summary.executiveSummary}\n` },
+        ],
+        setupCommands: ["npm install"],
+      };
 
   // Gap Detector Results
   const gapsAndRisks = [
@@ -1461,9 +1361,6 @@ export async function POST(req: NextRequest) {
       stackSummary: "Kubernetes (EKS/GKE), Apache Kafka event bus, Go microservices, Multi-AZ Aurora DB.",
     },
   ];
-
-  // Synthesize Coordinated Visual Plan & Model Specification
-  const { visualPlan, modelSpecification, visualDeliverables } = planVisualDeliverables(title, description, domain);
 
   return {
     projectId,

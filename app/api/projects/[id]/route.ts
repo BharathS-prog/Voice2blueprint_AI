@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/database/prisma";
 import { planVisualDeliverables } from "@/lib/ai/visualPlanner";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -65,14 +67,34 @@ export async function GET(
         visualDeliverables: latestBlueprint.visualDeliverables
           ? JSON.parse(latestBlueprint.visualDeliverables)
           : planVisualDeliverables(project.title, project.description, project.domain).visualDeliverables,
+        modificationHistory: latestBlueprint.modificationHistory
+          ? JSON.parse(latestBlueprint.modificationHistory)
+          : [],
         createdAt: latestBlueprint.createdAt.toISOString(),
       };
     }
+
+    const isLegacy = latestBlueprint
+      ? latestBlueprint.databaseDesign.includes("TELEMETRY_RECORDS") ||
+        latestBlueprint.workflows.includes("Start([User Initiates Action])") ||
+        Boolean(latestBlueprint.notes?.includes("zero-friction"))
+      : false;
+
+    const isFallback = latestBlueprint
+      ? Boolean(
+          latestBlueprint.notes?.toLowerCase().includes("fallback") ||
+            latestBlueprint.notes?.toLowerCase().includes("failed") ||
+            latestBlueprint.notes?.toLowerCase().includes("demo mode")
+        )
+      : false;
 
     return NextResponse.json({
       success: true,
       project: {
         ...project,
+        isLegacy,
+        isFallback,
+        latestNotes: latestBlueprint?.notes || null,
         parsedBlueprint,
       },
     });
@@ -129,11 +151,13 @@ export async function PUT(
     if (body.apiSpecs) updateData.apiSpecs = JSON.stringify(body.apiSpecs);
     if (body.workflows) updateData.workflows = JSON.stringify(body.workflows);
     if (body.feasibility) updateData.feasibility = JSON.stringify(body.feasibility);
+    if (body.costEstimation) updateData.costEstimation = JSON.stringify(body.costEstimation);
     if (body.roadmap) updateData.roadmap = JSON.stringify(body.roadmap);
     if (body.codeScaffold) updateData.codeScaffold = JSON.stringify(body.codeScaffold);
     if (body.visualPlan) updateData.visualPlan = JSON.stringify(body.visualPlan);
     if (body.modelSpecification) updateData.visualModelSpec = JSON.stringify(body.modelSpecification);
     if (body.visualDeliverables) updateData.visualDeliverables = JSON.stringify(body.visualDeliverables);
+    if (body.modificationHistory) updateData.modificationHistory = JSON.stringify(body.modificationHistory);
 
     // Save as new blueprint version to preserve history
     const newVersionNumber = project.currentVersion + 1;
@@ -150,7 +174,7 @@ export async function PUT(
         workflows: updateData.workflows || latest.workflows,
         aiMlPipeline: latest.aiMlPipeline,
         feasibility: updateData.feasibility || latest.feasibility,
-        costEstimation: latest.costEstimation,
+        costEstimation: updateData.costEstimation || latest.costEstimation,
         roadmap: updateData.roadmap || latest.roadmap,
         codeScaffold: updateData.codeScaffold || latest.codeScaffold,
         gapsAndRisks: latest.gapsAndRisks,
@@ -158,6 +182,7 @@ export async function PUT(
         visualPlan: updateData.visualPlan || latest.visualPlan,
         visualModelSpec: updateData.visualModelSpec || latest.visualModelSpec,
         visualDeliverables: updateData.visualDeliverables || latest.visualDeliverables,
+        modificationHistory: updateData.modificationHistory || latest.modificationHistory,
         notes: body.notes || `Manual edits saved in version ${newVersionNumber}`,
       },
     });

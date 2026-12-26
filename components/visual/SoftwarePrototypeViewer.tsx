@@ -11,16 +11,21 @@ interface SoftwarePrototypeViewerProps {
 export default function SoftwarePrototypeViewer({ model }: SoftwarePrototypeViewerProps) {
   const [activeScreenIndex, setActiveScreenIndex] = useState(0);
   const currentScreen: ScreenSpec = model.screens[activeScreenIndex] || model.screens[0];
+  const vc = model.visualConfig;
+  const accent = vc?.accentColor || model.primaryBrandColor || "#06b6d4";
+  const bgStyle = vc?.backgroundColor ? { backgroundColor: vc.backgroundColor } : undefined;
+  const densityClass =
+    vc?.layoutDensity === "compact" ? "space-y-4" : vc?.layoutDensity === "spacious" ? "space-y-10" : "space-y-8";
 
   return (
-    <div className="space-y-8">
+    <div className={`${densityClass} rounded-2xl transition-colors`} style={bgStyle}>
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-6 rounded-2xl glass-panel border border-slate-800">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <span className="w-2 h-2 rounded-full bg-cyan-400" />
-            <span className="text-xs font-mono text-cyan-400 uppercase tracking-widest">
-              INTERACTIVE DEVICE PROTOTYPE
+            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: accent }} />
+            <span className="text-xs font-mono uppercase tracking-widest" style={{ color: accent }}>
+              INTERACTIVE DEVICE PROTOTYPE {vc?.themePreset && vc.themePreset !== "default" ? `· ${vc.themePreset.toUpperCase()}` : ""}
             </span>
           </div>
           <h3 className="text-lg font-bold text-white flex items-center gap-2">
@@ -50,7 +55,10 @@ export default function SoftwarePrototypeViewer({ model }: SoftwarePrototypeView
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left: Mobile Phone Device Frame Simulator */}
         <div className="lg:col-span-5 flex justify-center">
-          <div className="w-[320px] h-[640px] rounded-[48px] bg-slate-950 p-4 border-[8px] border-slate-800 shadow-2xl shadow-cyan-500/10 flex flex-col relative overflow-hidden">
+          <div
+            className="w-[320px] h-[640px] rounded-[48px] p-4 border-[8px] border-slate-800 shadow-2xl flex flex-col relative overflow-hidden transition-colors"
+            style={{ backgroundColor: vc?.surfaceColor || vc?.backgroundColor || "#020617", borderColor: accent + "44" }}
+          >
             {/* Phone Speaker Notch */}
             <div className="w-32 h-4 bg-slate-800 rounded-full mx-auto mb-3 shrink-0" />
 

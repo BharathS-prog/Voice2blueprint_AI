@@ -20,7 +20,7 @@ export default function IoT3DViewer({ model }: IoT3DViewerProps) {
     const height = 440;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x060c18);
+    scene.background = new THREE.Color(model.visualConfig?.backgroundColor || "#060c18");
 
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000);
     camera.position.set(0, 90, 110);
@@ -39,7 +39,7 @@ export default function IoT3DViewer({ model }: IoT3DViewerProps) {
     // Lights
     const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
     scene.add(ambientLight);
-    const sunLight = new THREE.DirectionalLight(0x00f0ff, 1.2);
+    const sunLight = new THREE.DirectionalLight(model.visualConfig?.accentColor || 0x00f0ff, 1.2);
     sunLight.position.set(40, 70, 30);
     scene.add(sunLight);
 

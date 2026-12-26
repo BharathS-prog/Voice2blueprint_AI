@@ -1,6 +1,7 @@
 import { CompleteBlueprint } from "../types/blueprint";
 import { synthesizeBlueprint } from "./synthesizer";
 import { planVisualDeliverables } from "./visualPlanner";
+import { CompleteBlueprintOutputSchema } from "../validation/blueprintOutputSchema";
 
 export interface AIProviderResult {
   blueprint: CompleteBlueprint;
@@ -8,6 +9,9 @@ export interface AIProviderResult {
     provider: string;
     model: string;
     isDemo: boolean;
+    isFallback?: boolean;
+    fallbackReason?: string;
+    validationErrors?: string[];
     note: string;
   };
 }
@@ -19,8 +23,20 @@ export interface ChatMessage {
 
 /**
  * Universal AI Provider Service Layer.
- * Supports Google Gemini, OpenAI, Groq, Anthropic, or the native intelligent synthesizer.
+ * Uses Google Gemini with strict Zod output validation and explicit error reporting,
+ * or the deterministic domain-adaptive synthesizer when in demo mode / fallback.
  */
+export function normalizeGeminiKey(raw?: string): string {
+  return (raw || "").trim().replace(/^["']|["']$/g, "");
+}
+
+export const VERIFIED_GEMINI_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3.5-flash",
+  "gemini-3-flash-preview",
+] as const;
+
 export async function generateProjectBlueprint(params: {
   projectId: string;
   title: string;
@@ -32,100 +48,159 @@ export async function generateProjectBlueprint(params: {
 }): Promise<AIProviderResult> {
   const { projectId, title, description, domain, complexity, timelineWeeks = 12, mode = "ai" } = params;
 
-  const geminiKey = process.env.GEMINI_API_KEY;
-  const openAiKey = process.env.OPENAI_API_KEY;
-  const groqKey = process.env.GROQ_API_KEY;
+  const geminiKey = normalizeGeminiKey(process.env.GEMINI_API_KEY);
 
-  // If explicit demo mode or no external API keys configured, synthesize via intelligent engine
-  if (mode === "demo" || (!geminiKey && !openAiKey && !groqKey)) {
+  // Explicit demo mode or missing API key
+  if (mode === "demo" || !geminiKey) {
     const blueprint = synthesizeBlueprint(projectId, title, description, domain, complexity, timelineWeeks);
+    const reason = !geminiKey ? "GEMINI_API_KEY is not configured on backend." : "Demo mode explicitly requested.";
     return {
       blueprint,
       metadata: {
-        provider: "Voice2Blueprint Intelligent Engine",
-        model: "Domain-Adaptive Neural Architect v2.0",
+        provider: "Voice2Blueprint Domain Engine",
+        model: "Domain-Adaptive Synthesizer v3.0",
         isDemo: true,
-        note: "Generated using zero-friction intelligent demo mode. To switch to live LLM generation, set GEMINI_API_KEY or OPENAI_API_KEY in your .env file.",
+        isFallback: !geminiKey && mode !== "demo",
+        fallbackReason: !geminiKey && mode !== "demo" ? reason : undefined,
+        note: `${reason} Synthesized with project-specific domain engine.`,
       },
     };
   }
 
-  // If Gemini API Key is configured
-  if (geminiKey) {
+  const failureReasons: string[] = [];
+  const validationErrors: string[] = [];
+
+  for (const modelName of VERIFIED_GEMINI_MODELS) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 45000);
     try {
       const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${geminiKey}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             contents: [
               {
                 parts: [
                   {
-                    text: `You are an elite software architect, CTO, and system designer.
-Given the project idea:
+                    text: `You are an elite Principal Full-Stack Architect and Systems Designer.
+Given the project specification:
 Title: "${title}"
 Domain: "${domain}"
 Complexity: "${complexity}"
 Timeline: "${timelineWeeks} weeks"
-Description: "${description}"
+Requirements: "${description}"
 
-Synthesize a comprehensive, high-quality technical blueprint. Your output must be strictly valid JSON conforming to the complete 12-stage blueprint schema (summary, requirements, techStack, architecture, databaseDesign, apiSpecs, workflows, aiMlPipeline, feasibility, costEstimation, roadmap, codeScaffold, gapsAndRisks, alternativeArchitectures). Include valid Mermaid diagram syntax in diagramMermaid fields.
-Output ONLY raw JSON with no markdown backticks.`,
+CRITICAL RULES:
+1. Every single component, SQL table, REST endpoint, Mermaid diagram, feasibility score, cost line item, roadmap milestone, and starter code file MUST be strictly derived from the project requirements and "${domain}" domain—NEVER output generic boilerplate or unrelated domain terms.
+2. Ensure strict 1-to-1 consistency: Architecture components match APIs, APIs match SQL entities, Mermaid erDiagram matches SQL DDL, Mermaid flowchart matches Workflows, and Starter Code matches APIs + SQL.
+3. Exact schema constraints:
+   - summary: { title, tagline, executiveSummary, problemStatement, proposedSolution, targetUsers: string[], coreObjectives: string[], scope: { inScope: string[], outOfScope: string[] }, assumptions: string[], limitations: string[] }
+   - requirements: { functional: [{ id, title, description, priority: "High"|"Medium"|"Low", category }], nonFunctional: [{ id, category, description, metric }], userRoles: [{ role, description, permissions: string[] }], userStories: [{ id, asA, iWantTo, soThat, acceptanceCriteria: string[] }] }
+   - techStack: { architectureStyle, frontend: [{ name, category, purpose, rationale, alternatives: string[] }], backend: [...], database: [...], devops: [...] }
+   - architecture: { overview, diagramMermaid (MUST start with "graph TB" and have >= 5 newline-separated lines), components: [{ id, name, type, description, technologies: string[], connectsTo: string[] }] (AT LEAST 4 components), communicationProtocols: string[], deploymentStrategy, securityMeasures: string[] }
+   - databaseDesign: { databaseType, diagramMermaid (MUST start with "erDiagram" and have >= 5 newline-separated lines), sqlSchema, entities: [{ name, description, fields: [{ name, type, isPrimary?, isForeign?, description }], relations: string[] }] (AT LEAST 3 entities), indexRecommendations: string[] }
+   - apiSpecs: { baseUrl, authType, endpoints: [{ method: "GET"|"POST"|"PUT"|"PATCH"|"DELETE", path (MUST start with "/"), summary, authRequired: boolean, requestBodySchema?, responseBodySchema, errorCodes: [{ code: number, description }] }] (AT LEAST 3 endpoints) }
+   - workflows: { diagramMermaid (MUST start with "flowchart TD" and have >= 5 newline-separated lines), workflows: [{ id, title, description, steps: string[] }], errorRecoveryPaths: string[] }
+   - feasibility: { overallScore: number, technicalFeasibility: { score: number, rationale }, financialFeasibility: { score: number, rationale }, operationalFeasibility: { score: number, rationale }, majorRisks: [{ risk, severity: "High"|"Medium"|"Low", mitigation }] }
+   - costEstimation: { estimatedDevWeeks: number, teamRequirements: [{ role, count, responsibilities }], infrastructureCostMonthly: [{ service, estimatedCostUsd, tier }], totalEstimatedMonthlyCloud: string }
+   - roadmap: { totalWeeks: number, phases: [{ phase: number, name, durationWeeks: number, milestones: string[], tasks: string[], deliverables: string[] }] (AT LEAST 3 phases) }
+   - codeScaffold: { fileTree (single string with \\n), starterFiles: [{ path, purpose, content }] (AT LEAST 3 files), setupCommands: string[] }
+4. Output ONLY raw valid JSON with NO markdown backticks.`,
                   },
                 ],
               },
             ],
             generationConfig: {
               responseMimeType: "application/json",
+              maxOutputTokens: 8192,
             },
           }),
         }
       );
 
-      if (response.ok) {
-        const data = await response.json();
-        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (rawText) {
-          const parsed = JSON.parse(rawText);
-          parsed.projectId = projectId;
-          parsed.version = 1;
-          parsed.createdAt = new Date().toISOString();
-
-          // Ensure visual plan, parametric 3D model spec, and deliverables are always attached
-          if (!parsed.visualPlan || !parsed.modelSpecification) {
-            const visualOutput = planVisualDeliverables(title, description, domain);
-            parsed.visualPlan = parsed.visualPlan || visualOutput.visualPlan;
-            parsed.modelSpecification = parsed.modelSpecification || visualOutput.modelSpecification;
-            parsed.visualDeliverables = parsed.visualDeliverables || visualOutput.visualDeliverables;
-          }
-
-          return {
-            blueprint: parsed,
-            metadata: {
-              provider: "Google Gemini",
-              model: "gemini-1.5-flash",
-              isDemo: false,
-              note: "Generated with live Google Gemini AI.",
-            },
-          };
-        }
+      if (!response.ok) {
+        const statusMsg =
+          response.status === 429
+            ? `${modelName}: Rate limited (HTTP 429)`
+            : response.status === 401 || response.status === 403
+            ? `${modelName}: Authentication failed (HTTP ${response.status})`
+            : `${modelName}: Provider HTTP ${response.status}`;
+        failureReasons.push(statusMsg);
+        continue;
       }
-    } catch (err) {
-      console.warn("Live Gemini API call failed or encountered rate limits. Falling back safely to domain synthesizer:", err);
+
+      const data = await response.json();
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText || typeof rawText !== "string") {
+        failureReasons.push(`${modelName}: Empty candidate response`);
+        continue;
+      }
+
+      let parsed: any;
+      try {
+        const cleaned = rawText.replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
+        parsed = JSON.parse(cleaned);
+      } catch (jsonErr: any) {
+        failureReasons.push(`${modelName}: Invalid JSON output (${jsonErr.message})`);
+        continue;
+      }
+
+      const zodCheck = CompleteBlueprintOutputSchema.safeParse(parsed);
+      if (!zodCheck.success) {
+        const issues = zodCheck.error.issues.slice(0, 5).map((i) => `${i.path.join(".")}: ${i.message}`);
+        validationErrors.push(...issues);
+        failureReasons.push(`${modelName}: Schema/Mermaid validation failed (${issues.join("; ")})`);
+        continue;
+      }
+
+      // Apply Zod-normalized fields (e.g., stringified request/response schemas & cost string)
+      Object.assign(parsed, zodCheck.data);
+
+      parsed.projectId = projectId;
+      parsed.version = 1;
+      parsed.createdAt = new Date().toISOString();
+
+      if (!parsed.visualPlan || !parsed.modelSpecification) {
+        const visualOutput = planVisualDeliverables(title, description, domain);
+        parsed.visualPlan = parsed.visualPlan || visualOutput.visualPlan;
+        parsed.modelSpecification = parsed.modelSpecification || visualOutput.modelSpecification;
+        parsed.visualDeliverables = parsed.visualDeliverables || visualOutput.visualDeliverables;
+      }
+
+      return {
+        blueprint: parsed,
+        metadata: {
+          provider: "Google Gemini",
+          model: modelName,
+          isDemo: false,
+          isFallback: false,
+          note: `Generated with live Google Gemini AI (${modelName}) and passed Zod + Mermaid validation.`,
+        },
+      };
+    } catch (err: any) {
+      const msg = err?.name === "AbortError" ? `${modelName}: Request timed out after 25s` : `${modelName}: ${err?.message || "Network error"}`;
+      failureReasons.push(msg);
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 
-  // Safe fallback to native intelligent synthesizer
+  // Explicit fallback with honest failure reporting
+  const fallbackReason = failureReasons.join(" | ") || "Unknown Gemini provider failure";
   const blueprint = synthesizeBlueprint(projectId, title, description, domain, complexity, timelineWeeks);
   return {
     blueprint,
     metadata: {
-      provider: "Voice2Blueprint Intelligent Engine (Fallback)",
-      model: "Domain-Adaptive Neural Architect v2.0",
+      provider: "Voice2Blueprint Domain Engine (Fallback)",
+      model: "Domain-Adaptive Synthesizer v3.0",
       isDemo: true,
-      note: "Live provider encountered a temporary error or rate limit. Synthesized with local intelligent architect engine.",
+      isFallback: true,
+      fallbackReason,
+      validationErrors: validationErrors.length > 0 ? validationErrors : undefined,
+      note: `Live Gemini generation failed (${fallbackReason}). Generated using project-specific fallback engine.`,
     },
   };
 }
@@ -139,7 +214,7 @@ export async function chatWithProjectArchitect(
   history: ChatMessage[],
   userQuestion: string
 ): Promise<string> {
-  const geminiKey = process.env.GEMINI_API_KEY;
+  const geminiKey = normalizeGeminiKey(process.env.GEMINI_API_KEY);
 
   const isCivil =
     blueprint.modelSpecification?.type === "civil" ||
@@ -168,29 +243,31 @@ Database: ${blueprint.databaseDesign.databaseType}
 Feasibility Score: ${blueprint.feasibility.overallScore}
 Answer questions with specific technical depth, trade-offs, and practical code/architecture advice directly referencing this project's blueprint. Keep answers concise, authoritative, and actionable.`;
 
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  {
-                    text: `${systemContext}\n\nUser Question: ${userQuestion}`,
-                  },
-                ],
-              },
-            ],
-          }),
-        }
-      );
+      for (const chatModel of VERIFIED_GEMINI_MODELS) {
+        const response = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${chatModel}:generateContent?key=${geminiKey}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    {
+                      text: `${systemContext}\n\nUser Question: ${userQuestion}`,
+                    },
+                  ],
+                },
+              ],
+            }),
+          }
+        );
 
-      if (response.ok) {
-        const data = await response.json();
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (text) return text;
+        if (response.ok) {
+          const data = await response.json();
+          const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (text) return text;
+        }
       }
     } catch (err) {
       console.warn("Gemini Chat failed, using intelligent context responder:", err);

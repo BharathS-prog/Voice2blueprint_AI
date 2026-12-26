@@ -41,18 +41,16 @@ import {
   ShoppingBag,
   Video,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import Navbar from "@/components/layout/Navbar";
 import Footer from "@/components/layout/Footer";
 import MermaidViewer from "@/components/diagrams/MermaidViewer";
-import Building3DViewer from "@/components/visual/Building3DViewer";
-import FloorPlanViewer from "@/components/visual/FloorPlanViewer";
-import ElevationViews from "@/components/visual/ElevationViews";
-import IoT3DViewer from "@/components/visual/IoT3DViewer";
 import SoftwarePrototypeViewer from "@/components/visual/SoftwarePrototypeViewer";
-import Industrial3DViewer from "@/components/visual/Industrial3DViewer";
 import StorefrontViewer from "@/components/visual/StorefrontViewer";
 import ArchitectModificationBar from "@/components/visual/ArchitectModificationBar";
-import ArchitecturalHouseWorkspace, { ARCHITECTURE_TABS } from "@/components/visual/ArchitecturalHouseWorkspace";
+
+const IoT3DViewer = dynamic(() => import("@/components/visual/IoT3DViewer"), { ssr: false });
+const Industrial3DViewer = dynamic(() => import("@/components/visual/Industrial3DViewer"), { ssr: false });
 import {
   CompleteBlueprint,
   CivilBuildingModelSpec,
@@ -62,6 +60,17 @@ import {
   BusinessConceptModelSpec,
 } from "@/lib/types/blueprint";
 import { generateMarkdownDocumentation, generateProjectZip } from "@/lib/export/exporter";
+import { UNIVERSAL_BLUEPRINT_SECTIONS, UniversalSectionId } from "@/lib/blueprint/universalSchema";
+
+const SECTION_ICONS: Record<UniversalSectionId, React.ComponentType<{ className?: string }>> = {
+  architecture: Cpu,
+  database: Database,
+  apis: GitBranch,
+  workflows: Workflow,
+  feasibility: Activity,
+  roadmap: Calendar,
+  code: Code2,
+};
 
 export default function ProjectWorkspacePage({
   params,
@@ -73,9 +82,12 @@ export default function ProjectWorkspacePage({
 
   const [project, setProject] = useState<any>(null);
   const [blueprint, setBlueprint] = useState<CompleteBlueprint | null>(null);
-  const [activeTab, setActiveTab] = useState<string>("part_1_overview");
+  const [activeTab, setActiveTab] = useState<UniversalSectionId>("architecture");
 
   const [loading, setLoading] = useState(true);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [isRegenerating, setIsRegenerating] = useState(false);
+  const [isAssistantOpen, setIsAssistantOpen] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
   const [isExportingZip, setIsExportingZip] = useState(false);
 
@@ -92,7 +104,7 @@ export default function ProjectWorkspacePage({
   const fetchProjectDetails = async () => {
     try {
       setLoading(true);
-      const res = await fetch(`/api/projects/${id}`);
+      const res = await fetch(`/api/projects/${id}`, { cache: "no-store" });
       const data = await res.json();
       if (data.success) {
         setProject(data.project);
@@ -103,29 +115,50 @@ export default function ProjectWorkspacePage({
         if (data.project.chats) {
           setChatMessages(data.project.chats);
         }
-
-        const isCivil =
-          data.project.parsedBlueprint?.visualPlan?.projectCategory === "civil_construction" ||
-          data.project.parsedBlueprint?.modelSpecification?.type === "civil" ||
-          data.project.domain?.toLowerCase().includes("construction") ||
-          data.project.domain?.toLowerCase().includes("architect") ||
-          data.project.domain?.toLowerCase().includes("civil");
-
-        if (isCivil) {
-          setActiveTab("part_1_overview");
-        } else {
-          const cat = data.project.parsedBlueprint?.visualPlan?.projectCategory;
-          if (cat === "iot_hardware" || cat === "software_mobile" || cat === "industrial_mechanical" || cat === "business_service") {
-            setActiveTab("visual_3d");
-          } else {
-            setActiveTab("overview");
-          }
-        }
+        setActiveTab("architecture");
+        setErrorBanner(null);
+      } else {
+        setErrorBanner(data.error || "Failed to load blueprint.");
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
+      setErrorBanner(err?.message || "Network error loading blueprint.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleRegenerateBlueprint = async () => {
+    if (!project || isRegenerating) return;
+    try {
+      setIsRegenerating(true);
+      setErrorBanner(null);
+      const res = await fetch(`/api/projects/${id}/regenerate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "ai" }),
+      });
+      const data = await res.json();
+      if (data.success && data.blueprint) {
+        setBlueprint(data.blueprint);
+        setProject((prev: any) =>
+          prev
+            ? {
+                ...prev,
+                currentVersion: data.version || prev.currentVersion,
+                isLegacy: false,
+                isFallback: Boolean(data.metadata?.isFallback || data.metadata?.isDemo),
+                latestNotes: data.metadata?.note || null,
+              }
+            : prev
+        );
+      } else {
+        setErrorBanner(data.error || "Regeneration failed.");
+      }
+    } catch (err: any) {
+      setErrorBanner(err?.message || "Failed to regenerate blueprint.");
+    } finally {
+      setIsRegenerating(false);
     }
   };
 
@@ -207,7 +240,21 @@ export default function ProjectWorkspacePage({
       const data = await res.json();
       if (data.success && data.message) {
         setChatMessages((prev) => [...prev, { role: "assistant", content: data.message.content }]);
-        if (data.updatedModel) {
+        if (data.modified && data.updatedBlueprint) {
+          setBlueprint(data.updatedBlueprint);
+          setProject((prev: any) =>
+            prev
+              ? {
+                  ...prev,
+                  title: data.updatedProjectTitle || prev.title,
+                  currentVersion: data.version || prev.currentVersion,
+                }
+              : prev
+          );
+          if (data.updatedBlueprint.summary?.executiveSummary) {
+            setEditSummaryText(data.updatedBlueprint.summary.executiveSummary);
+          }
+        } else if (data.updatedModel) {
           setBlueprint((prev) => (prev ? { ...prev, modelSpecification: data.updatedModel } : null));
         }
       }
@@ -337,6 +384,40 @@ export default function ProjectWorkspacePage({
               {isExportingZip ? "Packaging ZIP..." : "Starter Code (ZIP)"}
             </button>
 
+            <Link
+              href={`/projects/${id}/prototype-studio`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold transition-all shadow-sm"
+              title="Open 3D Prototype Studio & Live Simulation"
+            >
+              <Cpu className="w-3.5 h-3.5" />
+              3D Prototype Studio
+            </Link>
+
+            <button
+              type="button"
+              onClick={handleRegenerateBlueprint}
+              disabled={isRegenerating}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 text-xs font-medium border border-slate-800 transition-all disabled:opacity-50"
+              title="Regenerate Blueprint from Requirements"
+            >
+              <Sparkles className={`w-3.5 h-3.5 text-amber-400 ${isRegenerating ? "animate-spin" : ""}`} />
+              {isRegenerating ? "Regenerating..." : "Regenerate"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsAssistantOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                isAssistantOpen
+                  ? "bg-cyan-500 text-slate-950 border-cyan-400"
+                  : "bg-slate-900 hover:bg-slate-800 text-cyan-300 border-cyan-500/30"
+              }`}
+              title="Open AI Project Modification Assistant"
+            >
+              <Bot className="w-3.5 h-3.5" />
+              AI Assistant
+            </button>
+
             <button
               type="button"
               onClick={() => window.print()}
@@ -352,421 +433,107 @@ export default function ProjectWorkspacePage({
 
       {/* Main Workspace Layout */}
       <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1">
-        {/* Navigation Tabs */}
+        {project.isLegacy && (
+          <div className="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <span>
+              <strong>Legacy Blueprint Version:</strong> This project was generated with an earlier template engine. Click Regenerate to create a new domain-specific version while preserving history.
+            </span>
+            <Link
+              href={`/projects/${id}/prototype-studio`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold transition-all shadow-sm"
+              title="Open 3D Prototype Studio & Live Simulation"
+            >
+              <Cpu className="w-3.5 h-3.5" />
+              3D Prototype Studio
+            </Link>
+
+            <button
+              type="button"
+              onClick={handleRegenerateBlueprint}
+              disabled={isRegenerating}
+              className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold shrink-0 disabled:opacity-50"
+            >
+              {isRegenerating ? "Regenerating..." : "Regenerate Now"}
+            </button>
+          </div>
+        )}
+
+        {!project.isLegacy && project.isFallback && project.latestNotes && (
+          <div className="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <span>
+              <strong>Fallback Engine Used:</strong> {project.latestNotes}
+            </span>
+            <Link
+              href={`/projects/${id}/prototype-studio`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold transition-all shadow-sm"
+              title="Open 3D Prototype Studio & Live Simulation"
+            >
+              <Cpu className="w-3.5 h-3.5" />
+              3D Prototype Studio
+            </Link>
+
+            <button
+              type="button"
+              onClick={handleRegenerateBlueprint}
+              disabled={isRegenerating}
+              className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold shrink-0 disabled:opacity-50"
+            >
+              {isRegenerating ? "Retrying AI..." : "Retry Live AI"}
+            </button>
+          </div>
+        )}
+
+        {errorBanner && (
+          <div className="mb-6 p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs flex items-center justify-between gap-3">
+            <span>{errorBanner}</span>
+            <button type="button" onClick={() => setErrorBanner(null)} className="text-red-200 underline">
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Standardized 7-Section Universal Blueprint Navigation Tabs (Exact Order 1..7 for All Domains) */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-3 mb-8 border-b border-slate-800 scrollbar-none print:hidden">
-          {(() => {
-            const isCivil =
-              blueprint.visualPlan?.projectCategory === "civil_construction" ||
-              blueprint.modelSpecification?.type === "civil" ||
-              project.domain?.toLowerCase().includes("construction") ||
-              project.domain?.toLowerCase().includes("architect") ||
-              project.domain?.toLowerCase().includes("civil");
-
-            if (isCivil) {
-              return ARCHITECTURE_TABS.map((tab) => {
-                const Icon = tab.icon;
-                const isActive = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
-                      isActive
-                        ? "bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/20"
-                        : "text-slate-400 hover:text-white hover:bg-slate-900"
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                    {tab.label}
-                  </button>
-                );
-              });
-            }
-
-            const category = blueprint.visualPlan?.projectCategory || "software_mobile";
-            const dynamicTabs = [
-              // IoT Hardware Tabs
-              ...(category === "iot_hardware"
-                ? [{ id: "visual_3d", label: "3D Hardware & Sensors", icon: Radio }]
-                : []),
-              // Software & Mobile Prototype Tabs
-              ...(category === "software_mobile"
-                ? [{ id: "visual_3d", label: "Interactive Prototype", icon: Smartphone }]
-                : []),
-              // Industrial Facility Tabs
-              ...(category === "industrial_mechanical"
-                ? [{ id: "visual_3d", label: "3D Plant Layout", icon: Factory }]
-                : []),
-              // Business Concept Tabs
-              ...(category === "business_service"
-                ? [{ id: "visual_3d", label: "Storefront & Journey", icon: ShoppingBag }]
-                : []),
-              // Custom / Other
-              ...(category === "custom_other"
-                ? [{ id: "visual_3d", label: "3D System Concept", icon: Cpu }]
-                : []),
-              // Standard Architecture & Blueprint Tabs
-              { id: "overview", label: "Executive Summary", icon: Sparkles },
-              { id: "requirements", label: "Requirements", icon: Layers },
-              { id: "architecture", label: "Architecture", icon: Cpu },
-              { id: "database", label: "Database & SQL", icon: Database },
-              { id: "apis", label: "API Specs", icon: GitBranch },
-              { id: "workflows", label: "Workflows", icon: Workflow },
-              ...(blueprint.aiMlPipeline ? [{ id: "aiml", label: "AI / ML Pipeline", icon: Radio }] : []),
-              { id: "feasibility", label: "Feasibility & Cost", icon: Activity },
-              { id: "roadmap", label: "Roadmap", icon: Calendar },
-              { id: "code", label: "Starter Code", icon: Code2 },
-              { id: "alternatives", label: "Trade-offs & Gaps", icon: AlertTriangle },
-              { id: "chat", label: "AI Architect Chat", icon: Bot },
-            ];
-
-            return dynamicTabs.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id as any)}
-                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
-                    isActive
-                      ? "bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/20"
-                      : "text-slate-400 hover:text-white hover:bg-slate-900"
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  {tab.label}
-                </button>
-              );
-            });
-          })()}
+          {UNIVERSAL_BLUEPRINT_SECTIONS.map((section) => {
+            const Icon = SECTION_ICONS[section.id];
+            const isActive = activeTab === section.id;
+            return (
+              <button
+                key={section.id}
+                type="button"
+                onClick={() => setActiveTab(section.id)}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
+                  isActive
+                    ? "bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/20"
+                    : "text-slate-400 hover:text-white hover:bg-slate-900"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{section.order}. {section.label}</span>
+              </button>
+            );
+          })}
         </div>
 
-        {/* IF ARCHITECTURAL / CIVIL PROJECT: RENDER THE 11 ARCHITECTURE SECTIONS */}
-        {(blueprint.visualPlan?.projectCategory === "civil_construction" ||
-          blueprint.modelSpecification?.type === "civil" ||
-          project.domain?.toLowerCase().includes("construction") ||
-          project.domain?.toLowerCase().includes("architect") ||
-          project.domain?.toLowerCase().includes("civil")) &&
-        blueprint.modelSpecification?.type === "civil" ? (
-          <ArchitecturalHouseWorkspace
-            project={project}
-            blueprint={blueprint}
-            model={blueprint.modelSpecification as CivilBuildingModelSpec}
-            activeTab={activeTab}
-            onTabChange={(tab) => setActiveTab(tab)}
-            onModelUpdated={handleModelUpdated}
-            onExportMarkdown={handleExportMarkdown}
-            onExportJson={handleExportJson}
-            onExportZip={handleExportZip}
-          />
-        ) : (
-          <>
-            {/* DYNAMIC VISUAL TAB: 3D MODEL & PROTOTYPE */}
-            {activeTab === "visual_3d" && blueprint.modelSpecification && (
-              <div className="space-y-8">
-                {blueprint.modelSpecification.type === "iot" && (
-                  <>
-                    <IoT3DViewer model={blueprint.modelSpecification as IoTPrototypeModelSpec} />
-                    <ArchitectModificationBar
-                      projectId={project.id}
-                      onModelUpdated={handleModelUpdated}
-                      category={blueprint.visualPlan?.projectCategory || "iot_hardware"}
-                    />
-                  </>
-                )}
-
-                {blueprint.modelSpecification.type === "software" && (
-                  <>
-                    <SoftwarePrototypeViewer model={blueprint.modelSpecification as SoftwarePrototypeModelSpec} />
-                    <ArchitectModificationBar
-                      projectId={project.id}
-                      onModelUpdated={handleModelUpdated}
-                      category={blueprint.visualPlan?.projectCategory || "software_mobile"}
-                    />
-                  </>
-                )}
-
-                {blueprint.modelSpecification.type === "industrial" && (
-                  <>
-                    <Industrial3DViewer model={blueprint.modelSpecification as IndustrialLayoutModelSpec} />
-                    <ArchitectModificationBar
-                      projectId={project.id}
-                      onModelUpdated={handleModelUpdated}
-                      category={blueprint.visualPlan?.projectCategory || "industrial_mechanical"}
-                    />
-                  </>
-                )}
-
-                {blueprint.modelSpecification.type === "business" && (
-                  <>
-                    <StorefrontViewer model={blueprint.modelSpecification as BusinessConceptModelSpec} />
-                    <ArchitectModificationBar
-                      projectId={project.id}
-                      onModelUpdated={handleModelUpdated}
-                      category={blueprint.visualPlan?.projectCategory || "business_service"}
-                    />
-                  </>
-                )}
-              </div>
-            )}
-
-        {/* TAB 1: EXECUTIVE SUMMARY */}
-        {activeTab === "overview" && (
-          <div className="space-y-8">
-            <div className="p-6 sm:p-8 rounded-2xl glass-panel-glow border border-slate-800 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-xs font-mono text-cyan-400 uppercase tracking-widest block mb-1">
-                    PROJECT ARCHITECTURE SUMMARY
-                  </span>
-                  <h2 className="text-2xl font-bold text-white">{blueprint.summary.title}</h2>
-                  <p className="text-sm text-cyan-300/90 font-medium italic mt-1">
-                    "{blueprint.summary.tagline}"
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsEditingSummary(!isEditingSummary)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white text-xs border border-slate-800 transition-all"
-                >
-                  <Edit3 className="w-3.5 h-3.5" /> Edit Summary
-                </button>
-              </div>
-
-              {isEditingSummary ? (
-                <div className="space-y-3 pt-2">
-                  <textarea
-                    rows={5}
-                    value={editSummaryText}
-                    onChange={(e) => setEditSummaryText(e.target.value)}
-                    className="w-full bg-slate-950 border border-cyan-500/50 rounded-xl p-4 text-sm text-slate-100 focus:outline-none"
-                  />
-                  <div className="flex items-center gap-2 justify-end">
-                    <button
-                      type="button"
-                      onClick={() => setIsEditingSummary(false)}
-                      className="px-3 py-1.5 rounded-lg text-xs text-slate-400 hover:text-white"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isSavingEdit}
-                      onClick={handleSaveSummary}
-                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-cyan-500 text-slate-950 font-semibold text-xs"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                      {isSavingEdit ? "Saving..." : "Save Changes"}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-sm text-slate-300 leading-relaxed pt-2">
-                  {blueprint.summary.executiveSummary}
-                </p>
-              )}
-            </div>
-
-            {/* Problem & Solution Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="p-6 rounded-2xl glass-panel border border-slate-800 space-y-3">
-                <h3 className="text-xs font-mono uppercase tracking-wider text-red-400 font-semibold flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-red-400" />
-                  Problem Statement
-                </h3>
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                  {blueprint.summary.problemStatement}
-                </p>
-              </div>
-
-              <div className="p-6 rounded-2xl glass-panel border border-slate-800 space-y-3">
-                <h3 className="text-xs font-mono uppercase tracking-wider text-cyan-400 font-semibold flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-cyan-400" />
-                  Proposed Architectural Solution
-                </h3>
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                  {blueprint.summary.proposedSolution}
-                </p>
-              </div>
-            </div>
-
-            {/* Target Users & Objectives */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="p-6 rounded-2xl glass-panel border border-slate-800 space-y-3">
-                <h3 className="text-xs font-mono uppercase tracking-wider text-violet-400 font-semibold">
-                  Intended Users & Stakeholders
-                </h3>
-                <ul className="space-y-2 text-xs sm:text-sm text-slate-300">
-                  {blueprint.summary.targetUsers.map((user, i) => (
-                    <li key={i} className="flex items-center gap-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-violet-400" />
-                      {user}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="p-6 rounded-2xl glass-panel border border-slate-800 space-y-3">
-                <h3 className="text-xs font-mono uppercase tracking-wider text-emerald-400 font-semibold">
-                  Core Architectural Objectives
-                </h3>
-                <ul className="space-y-2 text-xs sm:text-sm text-slate-300">
-                  {blueprint.summary.coreObjectives.map((obj, i) => (
-                    <li key={i} className="flex items-start gap-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 mt-1.5 shrink-0" />
-                      <span>{obj}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-
-            {/* Scope In/Out */}
-            <div className="p-6 rounded-2xl glass-panel border border-slate-800">
-              <h3 className="text-xs font-mono uppercase tracking-wider text-slate-400 font-semibold mb-4">
-                Implementation Scope Boundaries
-              </h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs sm:text-sm">
-                <div>
-                  <span className="text-xs font-semibold text-emerald-400 block mb-2">
-                    In Scope for Release 1.0:
-                  </span>
-                  <ul className="space-y-2 text-slate-300">
-                    {blueprint.summary.scope.inScope.map((s, i) => (
-                      <li key={i} className="flex items-start gap-2">
-                        <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                        <span>{s}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div>
-                  <span className="text-xs font-semibold text-amber-400 block mb-2">
-                    Out of Scope (Deferred to v2.0):
-                  </span>
-                  <ul className="space-y-2 text-slate-400">
-                    {blueprint.summary.scope.outOfScope.map((s, i) => (
-                      <li key={i} className="flex items-start gap-2">
-                        <span className="text-amber-400 font-bold">―</span>
-                        <span>{s}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 2: REQUIREMENTS */}
-        {activeTab === "requirements" && (
-          <div className="space-y-8">
-            {/* Functional Requirements */}
-            <div className="p-6 rounded-2xl glass-panel border border-slate-800 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-base font-bold text-white">Functional Requirements</h3>
-                  <p className="text-xs text-slate-400">Core operational capabilities demanded by the user specification.</p>
-                </div>
-                <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/30">
-                  {blueprint.requirements.functional.length} Items
-                </span>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-900/80 text-slate-400 border-b border-slate-800">
-                    <tr>
-                      <th className="py-2.5 px-3 font-mono">ID</th>
-                      <th className="py-2.5 px-3">Title</th>
-                      <th className="py-2.5 px-3">Category</th>
-                      <th className="py-2.5 px-3">Priority</th>
-                      <th className="py-2.5 px-3">Description</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/60 text-slate-300">
-                    {blueprint.requirements.functional.map((fr) => (
-                      <tr key={fr.id} className="hover:bg-slate-900/40">
-                        <td className="py-3 px-3 font-mono text-cyan-400 font-semibold">{fr.id}</td>
-                        <td className="py-3 px-3 font-medium text-white">{fr.title}</td>
-                        <td className="py-3 px-3 text-slate-400">{fr.category}</td>
-                        <td className="py-3 px-3">
-                          <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
-                              fr.priority === "High"
-                                ? "bg-red-500/20 text-red-300 border border-red-500/40"
-                                : "bg-blue-500/20 text-blue-300 border border-blue-500/40"
-                            }`}
-                          >
-                            {fr.priority}
-                          </span>
-                        </td>
-                        <td className="py-3 px-3 text-slate-400 max-w-md">{fr.description}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {/* Non-Functional Requirements */}
-            <div className="p-6 rounded-2xl glass-panel border border-slate-800 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-base font-bold text-white">Non-Functional Requirements</h3>
-                  <p className="text-xs text-slate-400">Architectural quality attributes, performance SLAs, and security standards.</p>
-                </div>
-                <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-300 border border-violet-500/30">
-                  {blueprint.requirements.nonFunctional.length} SLAs
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {blueprint.requirements.nonFunctional.map((nfr) => (
-                  <div key={nfr.id} className="p-4 rounded-xl bg-slate-900/60 border border-slate-800">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="font-mono text-xs text-violet-400 font-semibold">{nfr.id}</span>
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">
-                        {nfr.category}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-300 mb-3">{nfr.description}</p>
-                    <div className="text-[11px] font-mono text-cyan-300 bg-cyan-950/40 border border-cyan-800/40 px-2.5 py-1 rounded">
-                      Metric: {nfr.metric}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* User Roles */}
-            <div className="p-6 rounded-2xl glass-panel border border-slate-800 space-y-4">
-              <h3 className="text-base font-bold text-white">User Roles & Permissions (RBAC)</h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {blueprint.requirements.userRoles.map((role, idx) => (
-                  <div key={idx} className="p-4 rounded-xl bg-slate-900/60 border border-slate-800">
-                    <h4 className="text-sm font-semibold text-white mb-1">{role.role}</h4>
-                    <p className="text-xs text-slate-400 mb-3">{role.description}</p>
-                    <div className="flex flex-wrap gap-1">
-                      {role.permissions.map((p, pIdx) => (
-                        <span key={pIdx} className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
-                          {p}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 3: ARCHITECTURE */}
+        {/* RENDER WORKSPACE (CIVIL PROJECTS SHOW STANDALONE MODULE HANDOFF + PRESERVED BLUEPRINT TABS) */}
+        <>
+        {/* SECTION 1: ARCHITECTURE */}
         {activeTab === "architecture" && (
           <div className="space-y-8">
+            <div className="p-6 rounded-2xl glass-panel-glow border border-slate-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-mono text-cyan-400 uppercase tracking-widest">
+                  1. Architecture &amp; Executive Context
+                </span>
+                <span className="text-[11px] font-mono text-slate-400">
+                  Domain: <strong className="text-white">{project.domain}</strong>
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                {blueprint.summary.executiveSummary}
+              </p>
+            </div>
+
             {/* Mermaid Architecture Visualizer */}
             <MermaidViewer
               chart={blueprint.architecture.diagramMermaid}
@@ -886,15 +653,20 @@ export default function ProjectWorkspacePage({
           </div>
         )}
 
-        {/* TAB 5: REST APIS */}
+        {/* SECTION 3: API SPECS */}
         {activeTab === "apis" && (
           <div className="space-y-6">
-            <div className="flex items-center justify-between p-4 rounded-xl glass-panel">
+            <div className="flex flex-wrap items-center justify-between gap-2 p-4 rounded-xl glass-panel">
               <div className="text-xs text-slate-400 font-mono">
-                Base URL: <span className="text-cyan-400">{blueprint.apiSpecs.baseUrl}</span>
+                Proposed Base URL: <span className="text-cyan-400">{blueprint.apiSpecs.baseUrl}</span>
               </div>
-              <div className="text-xs text-slate-400 font-mono">
-                Auth: <span className="text-violet-400">{blueprint.apiSpecs.authType}</span>
+              <div className="flex items-center gap-3 text-xs font-mono">
+                <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/30 text-[10px]">
+                  PROPOSED SPECIFICATION
+                </span>
+                <span className="text-slate-400">
+                  Auth: <span className="text-violet-400">{blueprint.apiSpecs.authType}</span>
+                </span>
               </div>
             </div>
 
@@ -992,66 +764,6 @@ export default function ProjectWorkspacePage({
           </div>
         )}
 
-        {/* TAB 7: AI/ML PIPELINE (IF RELEVANT) */}
-        {activeTab === "aiml" && blueprint.aiMlPipeline && (
-          <div className="space-y-8">
-            <div className="p-6 rounded-2xl glass-panel border border-slate-800 space-y-3">
-              <span className="text-xs font-mono text-pink-400 uppercase tracking-widest block">
-                MACHINE LEARNING PROBLEM FORMULATION
-              </span>
-              <p className="text-sm text-slate-300 leading-relaxed">
-                {blueprint.aiMlPipeline.problemFormulation}
-              </p>
-            </div>
-
-            <div className="p-6 rounded-2xl glass-panel border border-slate-800 space-y-4">
-              <h3 className="text-base font-bold text-white">Recommended Model Architectures</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {blueprint.aiMlPipeline.recommendedModels.map((m, idx) => (
-                  <div key={idx} className="p-4 rounded-xl bg-slate-900/60 border border-slate-800">
-                    <h4 className="text-sm font-semibold text-white mb-1">{m.modelName}</h4>
-                    <span className="text-[10px] font-mono text-cyan-300 bg-cyan-950/40 px-2 py-0.5 rounded border border-cyan-800/40 inline-block mb-3">
-                      {m.type}
-                    </span>
-                    <div className="space-y-2 text-xs">
-                      <div className="text-emerald-400"><strong>Pros:</strong> {m.pros}</div>
-                      <div className="text-rose-400"><strong>Cons:</strong> {m.cons}</div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="p-6 rounded-2xl glass-panel border border-slate-800 space-y-3">
-                <h3 className="text-xs font-mono uppercase tracking-wider text-violet-400 font-semibold">
-                  Evaluation Metrics
-                </h3>
-                <ul className="space-y-2 text-xs text-slate-300">
-                  {blueprint.aiMlPipeline.evaluationMetrics.map((em, i) => (
-                    <li key={i} className="flex items-center gap-2">
-                      <Check className="w-3.5 h-3.5 text-violet-400" />
-                      {em}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="p-6 rounded-2xl glass-panel border border-slate-800 space-y-3">
-                <h3 className="text-xs font-mono uppercase tracking-wider text-cyan-400 font-semibold">
-                  Inference Serving & Drift Monitoring
-                </h3>
-                <p className="text-xs text-slate-300 leading-relaxed mb-2">
-                  {blueprint.aiMlPipeline.deploymentAndServing}
-                </p>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  {blueprint.aiMlPipeline.monitoringAndDrift}
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* TAB 8: FEASIBILITY & COST */}
         {activeTab === "feasibility" && (
           <div className="space-y-8">
@@ -1142,6 +854,23 @@ export default function ProjectWorkspacePage({
                 </table>
               </div>
             </div>
+
+            {/* Explicit Engineering & Cost Assumptions */}
+            {blueprint.summary.assumptions && blueprint.summary.assumptions.length > 0 && (
+              <div className="p-6 rounded-2xl glass-panel border border-slate-800 space-y-3">
+                <h3 className="text-xs font-mono uppercase tracking-wider text-cyan-400 font-semibold">
+                  Key Feasibility &amp; Cost Assumptions
+                </h3>
+                <ul className="space-y-2 text-xs text-slate-300">
+                  {blueprint.summary.assumptions.map((assumption, idx) => (
+                    <li key={idx} className="flex items-start gap-2">
+                      <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 mt-1.5 shrink-0" />
+                      <span>{assumption}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         )}
 
@@ -1252,169 +981,7 @@ export default function ProjectWorkspacePage({
           </div>
         )}
 
-        {/* TAB 11: TRADE-OFFS & GAP DETECTOR */}
-        {activeTab === "alternatives" && (
-          <div className="space-y-8">
-            {/* Architecture Comparison Cards */}
-            <div className="space-y-4">
-              <h3 className="text-base font-bold text-white">Alternative Architectural Approaches</h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                {blueprint.alternativeArchitectures?.map((alt, idx) => (
-                  <div key={idx} className="p-6 rounded-2xl glass-panel border border-slate-800 space-y-4 flex flex-col justify-between">
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="font-bold text-white text-base">{alt.name}</span>
-                        <span className="text-xs font-mono text-cyan-400">{alt.estimatedCost}</span>
-                      </div>
-                      <p className="text-xs text-slate-400 italic mb-4">{alt.tagline}</p>
-
-                      <div className="space-y-3 text-xs">
-                        <div>
-                          <strong className="text-emerald-400 block mb-1">Advantages:</strong>
-                          <ul className="space-y-1 text-slate-300">
-                            {alt.pros.map((p, pIdx) => (
-                              <li key={pIdx}>+ {p}</li>
-                            ))}
-                          </ul>
-                        </div>
-                        <div>
-                          <strong className="text-amber-400 block mb-1">Trade-offs:</strong>
-                          <ul className="space-y-1 text-slate-400">
-                            {alt.cons.map((c, cIdx) => (
-                              <li key={cIdx}>- {c}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="pt-3 border-t border-slate-800 text-[11px] text-slate-500">
-                      <strong>Stack:</strong> {alt.stackSummary}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Gap Detector Warnings */}
-            <div className="p-6 rounded-2xl glass-panel border border-slate-800 space-y-4">
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <ShieldAlert className="w-5 h-5 text-amber-400" />
-                Blueprint Gap Detector & Vulnerability Analysis
-              </h3>
-              <div className="space-y-3">
-                {blueprint.gapsAndRisks?.map((gap, idx) => (
-                  <div key={idx} className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 text-xs space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-white">{gap.issue}</span>
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">
-                        {gap.category}
-                      </span>
-                    </div>
-                    <div className="text-slate-400">
-                      <strong>Recommendation:</strong> {gap.recommendation}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 12: AI ARCHITECT CHAT */}
-        {activeTab === "chat" && (
-          <div className="glass-panel rounded-2xl p-6 border border-slate-800 flex flex-col h-[600px]">
-            <div className="flex items-center gap-3 pb-4 border-b border-slate-800">
-              <div className="w-10 h-10 rounded-xl bg-cyan-500/20 text-cyan-400 flex items-center justify-center">
-                <Bot className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="font-bold text-white text-base">Conversational Project Architect</h3>
-                <p className="text-xs text-slate-400">
-                  Ask questions about technology choices, scaling strategies, or how to implement specific components.
-                </p>
-              </div>
-            </div>
-
-            {/* Chat Messages */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {chatMessages.length === 0 ? (
-                <div className="text-center py-16 text-slate-500 text-xs space-y-2">
-                  <Bot className="w-8 h-8 mx-auto text-slate-600 opacity-50" />
-                  <p>Ask anything about this project's blueprint!</p>
-                  <div className="flex flex-wrap justify-center gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setChatInput("Why did you choose PostgreSQL over MongoDB?")}
-                      className="px-2.5 py-1 rounded bg-slate-900 border border-slate-800 text-slate-400 hover:text-white"
-                    >
-                      "Why PostgreSQL?"
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setChatInput("How can I reduce the monthly cloud cost?")}
-                      className="px-2.5 py-1 rounded bg-slate-900 border border-slate-800 text-slate-400 hover:text-white"
-                    >
-                      "How to reduce cloud cost?"
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setChatInput("How do we scale this to 100,000 requests/sec?")}
-                      className="px-2.5 py-1 rounded bg-slate-900 border border-slate-800 text-slate-400 hover:text-white"
-                    >
-                      "How to scale to 100k RPS?"
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                chatMessages.map((msg, idx) => (
-                  <div
-                    key={idx}
-                    className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-                  >
-                    <div
-                      className={`max-w-xl p-3.5 rounded-2xl text-xs sm:text-sm leading-relaxed ${
-                        msg.role === "user"
-                          ? "bg-cyan-500 text-slate-950 font-medium rounded-tr-none"
-                          : "bg-slate-900 text-slate-200 border border-slate-800 rounded-tl-none whitespace-pre-wrap"
-                      }`}
-                    >
-                      {msg.content}
-                    </div>
-                  </div>
-                ))
-              )}
-              {chatLoading && (
-                <div className="flex justify-start">
-                  <div className="p-3 rounded-2xl bg-slate-900 text-slate-400 text-xs border border-slate-800 flex items-center gap-2">
-                    <div className="w-3 h-3 border-2 border-cyan-400/40 border-t-cyan-400 rounded-full animate-spin" />
-                    <span>Architect is analyzing system blueprint...</span>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Input Bar */}
-            <form onSubmit={handleSendChat} className="pt-4 border-t border-slate-800 flex items-center gap-2">
-              <input
-                type="text"
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                placeholder="Ask your Project Architect (e.g. 'How do I handle database migrations in production?')..."
-                className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50"
-              />
-              <button
-                type="submit"
-                disabled={!chatInput.trim() || chatLoading}
-                className="px-4 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs transition-all disabled:opacity-40"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </form>
-          </div>
-        )}
         </>
-      )}
       </div>
 
       <div className="print:hidden">

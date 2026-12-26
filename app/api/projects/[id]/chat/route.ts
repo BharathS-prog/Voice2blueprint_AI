@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/database/prisma";
 import { chatWithProjectArchitect } from "@/lib/ai/provider";
-import { applyModelModification } from "@/lib/ai/architectModifier";
+import { applyProjectModification } from "@/lib/ai/projectAssistant";
+import { CompleteBlueprint } from "@/lib/types/blueprint";
 
 export async function POST(
   req: NextRequest,
@@ -44,8 +45,9 @@ export async function POST(
     const parsedModel = latest.visualModelSpec ? JSON.parse(latest.visualModelSpec) : null;
     const parsedVisualPlan = latest.visualPlan ? JSON.parse(latest.visualPlan) : null;
     const parsedDeliverables = latest.visualDeliverables ? JSON.parse(latest.visualDeliverables) : [];
+    const parsedModHistory = latest.modificationHistory ? JSON.parse(latest.modificationHistory) : [];
 
-    const parsedBlueprint = {
+    const parsedBlueprint: CompleteBlueprint = {
       projectId: project.id,
       version: latest.version,
       summary: JSON.parse(latest.summary),
@@ -55,7 +57,7 @@ export async function POST(
       databaseDesign: JSON.parse(latest.databaseDesign),
       apiSpecs: JSON.parse(latest.apiSpecs),
       workflows: JSON.parse(latest.workflows),
-      aiMlPipeline: latest.aiMlPipeline ? JSON.parse(latest.aiMlPipeline) : null,
+      aiMlPipeline: latest.aiMlPipeline ? JSON.parse(latest.aiMlPipeline) : undefined,
       feasibility: JSON.parse(latest.feasibility),
       costEstimation: JSON.parse(latest.costEstimation),
       roadmap: JSON.parse(latest.roadmap),
@@ -67,6 +69,7 @@ export async function POST(
       visualPlan: parsedVisualPlan,
       modelSpecification: parsedModel,
       visualDeliverables: parsedDeliverables,
+      modificationHistory: parsedModHistory,
       createdAt: latest.createdAt.toISOString(),
     };
 
@@ -79,63 +82,96 @@ export async function POST(
       },
     });
 
-    // Check if the user message is an architectural modification instruction
-    let updatedModel = null;
-    let modificationDetails: string[] = [];
-
-    const lowerMsg = message.toLowerCase().trim();
-    const isModificationCommand =
-      parsedModel &&
-      (lowerMsg.includes("move") ||
-        lowerMsg.includes("add") ||
-        lowerMsg.includes("make") ||
-        lowerMsg.includes("expand") ||
-        lowerMsg.includes("change") ||
-        lowerMsg.includes("style") ||
-        lowerMsg.includes("luxury") ||
-        lowerMsg.includes("reduce") ||
-        lowerMsg.includes("bedroom") ||
-        lowerMsg.includes("balcony") ||
-        lowerMsg.includes("kitchen"));
-
-    if (isModificationCommand) {
-      try {
-        const modRes = applyModelModification(parsedModel, message.trim());
-        if (modRes.appliedChanges.length > 0) {
-          updatedModel = modRes.updatedModel;
-          modificationDetails = modRes.appliedChanges;
-
-          // Save updated model spec to database
-          await prisma.blueprintVersion.update({
-            where: { id: latest.id },
-            data: {
-              visualModelSpec: JSON.stringify(updatedModel),
-            },
-          });
-          parsedBlueprint.modelSpecification = updatedModel;
-        }
-      } catch (modErr) {
-        console.warn("Could not apply automated model modification:", modErr);
-      }
-    }
-
-    // Generate answer using context-aware architect
     const history = project.chats.reverse().map((c) => ({
       role: c.role as "user" | "assistant" | "system",
       content: c.content,
     }));
 
-    let responseText = await chatWithProjectArchitect(
-      parsedBlueprint,
-      history,
+    const branch = parsedVisualPlan?.projectCategory || parsedModel?.type || project.domain;
+
+    // Evaluate structured project modification operations
+    const outcome = await applyProjectModification(
+      {
+        projectId: project.id,
+        title: project.title,
+        description: project.description,
+        domain: project.domain,
+        complexity: project.complexity,
+        branch,
+        blueprint: parsedBlueprint,
+        chatHistory: history,
+      },
       message.trim()
     );
 
-    if (modificationDetails.length > 0) {
-      responseText = `${responseText}\n\n**Architectural Modifications Applied to 3D Model:**\n${modificationDetails.map((d) => `• ${d}`).join("\n")}`;
+    const hasAppliedOps = outcome.appliedOperations.length > 0 && outcome.validationPassed;
+    let newVersion = latest.version;
+
+    if (hasAppliedOps) {
+      newVersion = project.currentVersion + 1;
+      outcome.updatedBlueprint.version = newVersion;
+
+      await prisma.blueprintVersion.create({
+        data: {
+          projectId: project.id,
+          version: newVersion,
+          summary: JSON.stringify(outcome.updatedBlueprint.summary),
+          requirements: JSON.stringify(outcome.updatedBlueprint.requirements),
+          techStack: JSON.stringify(outcome.updatedBlueprint.techStack),
+          architecture: JSON.stringify(outcome.updatedBlueprint.architecture),
+          databaseDesign: JSON.stringify(outcome.updatedBlueprint.databaseDesign),
+          apiSpecs: JSON.stringify(outcome.updatedBlueprint.apiSpecs),
+          workflows: JSON.stringify(outcome.updatedBlueprint.workflows),
+          aiMlPipeline: outcome.updatedBlueprint.aiMlPipeline
+            ? JSON.stringify(outcome.updatedBlueprint.aiMlPipeline)
+            : null,
+          feasibility: JSON.stringify(outcome.updatedBlueprint.feasibility),
+          costEstimation: JSON.stringify(outcome.updatedBlueprint.costEstimation),
+          roadmap: JSON.stringify(outcome.updatedBlueprint.roadmap),
+          codeScaffold: JSON.stringify(outcome.updatedBlueprint.codeScaffold),
+          gapsAndRisks: JSON.stringify(outcome.updatedBlueprint.gapsAndRisks || []),
+          alternativeArchitectures: JSON.stringify(outcome.updatedBlueprint.alternativeArchitectures || []),
+          visualPlan: outcome.updatedBlueprint.visualPlan
+            ? JSON.stringify(outcome.updatedBlueprint.visualPlan)
+            : latest.visualPlan,
+          visualModelSpec: outcome.updatedBlueprint.modelSpecification
+            ? JSON.stringify(outcome.updatedBlueprint.modelSpecification)
+            : latest.visualModelSpec,
+          visualDeliverables: outcome.updatedBlueprint.visualDeliverables
+            ? JSON.stringify(outcome.updatedBlueprint.visualDeliverables)
+            : latest.visualDeliverables,
+          modificationHistory: JSON.stringify(outcome.updatedBlueprint.modificationHistory || []),
+          notes: `AI Assistant v${newVersion}: ${outcome.appliedChanges.join("; ")}`,
+        },
+      });
+
+      await prisma.project.update({
+        where: { id: project.id },
+        data: {
+          title: outcome.updatedTitle,
+          description: outcome.updatedDescription,
+          currentVersion: newVersion,
+          updatedAt: new Date(),
+        },
+      });
     }
 
-    // Store assistant message
+    let responseText = "";
+    if (hasAppliedOps) {
+      responseText = `${outcome.explanation}\n\n**Applied Project Updates (Saved as Version ${newVersion}):**\n${outcome.appliedChanges.map((d) => `• ${d}`).join("\n")}`;
+      if (outcome.failedOperations.length > 0) {
+        responseText += `\n\n**Skipped / Failed Operations:**\n${outcome.failedOperations.map((f) => `• ${f}`).join("\n")}`;
+      }
+    } else if (outcome.failedOperations.length > 0) {
+      responseText = outcome.explanation;
+    } else {
+      responseText = await chatWithProjectArchitect(
+        parsedBlueprint,
+        history,
+        message.trim()
+      );
+    }
+
     const savedAssistantMessage = await prisma.projectChatMessage.create({
       data: {
         projectId: project.id,
@@ -147,8 +183,15 @@ export async function POST(
     return NextResponse.json({
       success: true,
       message: savedAssistantMessage,
-      updatedModel,
-      appliedChanges: modificationDetails,
+      modified: hasAppliedOps,
+      version: newVersion,
+      updatedProjectTitle: outcome.updatedTitle,
+      updatedBlueprint: hasAppliedOps ? outcome.updatedBlueprint : null,
+      updatedModel: hasAppliedOps ? outcome.updatedBlueprint.modelSpecification : null,
+      appliedChanges: outcome.appliedChanges,
+      failedOperations: outcome.failedOperations,
+      validationPassed: outcome.validationPassed,
+      regenerationStatus: outcome.regenerationStatus,
     });
   } catch (error: any) {
     console.error("POST /api/projects/[id]/chat error:", error);

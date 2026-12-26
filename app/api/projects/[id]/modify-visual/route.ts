@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/database/prisma";
-import { applyModelModification } from "@/lib/ai/architectModifier";
+import { applyProjectModification } from "@/lib/ai/projectAssistant";
 import { planVisualDeliverables } from "@/lib/ai/visualPlanner";
+import { CompleteBlueprint } from "@/lib/types/blueprint";
 
 export async function POST(
   req: NextRequest,
@@ -37,45 +38,89 @@ export async function POST(
     }
 
     const latest = project.blueprints[0];
-
-    // Load or synthesize current modelSpecification
-    let currentModel = latest.visualModelSpec
+    const currentModel = latest.visualModelSpec
       ? JSON.parse(latest.visualModelSpec)
       : planVisualDeliverables(project.title, project.description, project.domain).modelSpecification;
+    const visualPlan = latest.visualPlan
+      ? JSON.parse(latest.visualPlan)
+      : planVisualDeliverables(project.title, project.description, project.domain).visualPlan;
 
-    // Apply architectural modification
-    const modResult = applyModelModification(currentModel, command.trim());
+    const blueprint: CompleteBlueprint = {
+      projectId: project.id,
+      version: latest.version,
+      summary: JSON.parse(latest.summary),
+      requirements: JSON.parse(latest.requirements),
+      techStack: JSON.parse(latest.techStack),
+      architecture: JSON.parse(latest.architecture),
+      databaseDesign: JSON.parse(latest.databaseDesign),
+      apiSpecs: JSON.parse(latest.apiSpecs),
+      workflows: JSON.parse(latest.workflows),
+      aiMlPipeline: latest.aiMlPipeline ? JSON.parse(latest.aiMlPipeline) : undefined,
+      feasibility: JSON.parse(latest.feasibility),
+      costEstimation: JSON.parse(latest.costEstimation),
+      roadmap: JSON.parse(latest.roadmap),
+      codeScaffold: JSON.parse(latest.codeScaffold),
+      gapsAndRisks: latest.gapsAndRisks ? JSON.parse(latest.gapsAndRisks) : [],
+      alternativeArchitectures: latest.alternativeArchitectures
+        ? JSON.parse(latest.alternativeArchitectures)
+        : [],
+      visualPlan,
+      modelSpecification: currentModel,
+      visualDeliverables: latest.visualDeliverables ? JSON.parse(latest.visualDeliverables) : undefined,
+      modificationHistory: latest.modificationHistory ? JSON.parse(latest.modificationHistory) : [],
+      createdAt: latest.createdAt.toISOString(),
+    };
 
-    // Save as new version in database
+    const outcome = await applyProjectModification(
+      {
+        projectId: project.id,
+        title: project.title,
+        description: project.description,
+        domain: project.domain,
+        complexity: project.complexity,
+        branch: visualPlan?.projectCategory || currentModel?.type || project.domain,
+        blueprint,
+        chatHistory: [],
+      },
+      command.trim()
+    );
+
     const newVersion = project.currentVersion + 1;
+    outcome.updatedBlueprint.version = newVersion;
+
     await prisma.blueprintVersion.create({
       data: {
         projectId: project.id,
         version: newVersion,
-        summary: latest.summary,
-        requirements: latest.requirements,
-        techStack: latest.techStack,
-        architecture: latest.architecture,
-        databaseDesign: latest.databaseDesign,
-        apiSpecs: latest.apiSpecs,
-        workflows: latest.workflows,
-        aiMlPipeline: latest.aiMlPipeline,
-        feasibility: latest.feasibility,
-        costEstimation: latest.costEstimation,
-        roadmap: latest.roadmap,
-        codeScaffold: latest.codeScaffold,
-        gapsAndRisks: latest.gapsAndRisks,
-        alternativeArchitectures: latest.alternativeArchitectures,
+        summary: JSON.stringify(outcome.updatedBlueprint.summary),
+        requirements: JSON.stringify(outcome.updatedBlueprint.requirements),
+        techStack: JSON.stringify(outcome.updatedBlueprint.techStack),
+        architecture: JSON.stringify(outcome.updatedBlueprint.architecture),
+        databaseDesign: JSON.stringify(outcome.updatedBlueprint.databaseDesign),
+        apiSpecs: JSON.stringify(outcome.updatedBlueprint.apiSpecs),
+        workflows: JSON.stringify(outcome.updatedBlueprint.workflows),
+        aiMlPipeline: outcome.updatedBlueprint.aiMlPipeline
+          ? JSON.stringify(outcome.updatedBlueprint.aiMlPipeline)
+          : null,
+        feasibility: JSON.stringify(outcome.updatedBlueprint.feasibility),
+        costEstimation: JSON.stringify(outcome.updatedBlueprint.costEstimation),
+        roadmap: JSON.stringify(outcome.updatedBlueprint.roadmap),
+        codeScaffold: JSON.stringify(outcome.updatedBlueprint.codeScaffold),
+        gapsAndRisks: JSON.stringify(outcome.updatedBlueprint.gapsAndRisks || []),
+        alternativeArchitectures: JSON.stringify(outcome.updatedBlueprint.alternativeArchitectures || []),
         visualPlan: latest.visualPlan,
-        visualModelSpec: JSON.stringify(modResult.updatedModel),
+        visualModelSpec: JSON.stringify(outcome.updatedBlueprint.modelSpecification),
         visualDeliverables: latest.visualDeliverables,
-        notes: `Architectural modification: "${command}" - ${modResult.explanation}`,
+        modificationHistory: JSON.stringify(outcome.updatedBlueprint.modificationHistory || []),
+        notes: `Visual/Project modification: "${command}" - ${outcome.explanation}`,
       },
     });
 
     await prisma.project.update({
       where: { id },
       data: {
+        title: outcome.updatedTitle,
+        description: outcome.updatedDescription,
         currentVersion: newVersion,
         updatedAt: new Date(),
       },
@@ -83,17 +128,18 @@ export async function POST(
 
     return NextResponse.json({
       success: true,
-      updatedModel: modResult.updatedModel,
-      explanation: modResult.explanation,
-      appliedChanges: modResult.appliedChanges,
+      updatedModel: outcome.updatedBlueprint.modelSpecification,
+      updatedBlueprint: outcome.updatedBlueprint,
+      explanation: outcome.explanation,
+      appliedChanges: outcome.appliedChanges,
+      failedOperations: outcome.failedOperations,
       version: newVersion,
     });
   } catch (error: any) {
     console.error("POST /api/projects/[id]/modify-visual error:", error);
     return NextResponse.json(
-      { success: false, error: error.message || "Failed to apply architectural modification" },
+      { success: false, error: error.message || "Failed to apply modification" },
       { status: 500 }
     );
   }
 }
-

@@ -286,16 +286,28 @@ function CreatePageContent() {
                   onChange={(e) => setDomain(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-slate-100 focus:outline-none focus:border-cyan-500/60"
                 >
-                  <option value="Civil Engineering & Architecture">Civil Engineering & Architecture (Houses, Buildings, Floor Plans)</option>
-                  <option value="Web & Cloud Applications">Web & Cloud Applications</option>
-                  <option value="Smart Agriculture">Smart Agriculture & Environmental</option>
-                  <option value="Healthcare & Biotech">Healthcare & Biotech</option>
-                  <option value="FinTech & Blockchain">FinTech & Blockchain</option>
-                  <option value="Artificial Intelligence & ML">Artificial Intelligence & ML</option>
-                  <option value="IoT & Embedded Hardware">IoT & Embedded Hardware</option>
-                  <option value="Mobile & Cross-Platform">Mobile & Cross-Platform</option>
-                  <option value="Enterprise & SaaS">Enterprise & SaaS</option>
+                  <option value="Web & Cloud Applications">Web &amp; Cloud Applications</option>
+                  <option value="Artificial Intelligence & ML">Artificial Intelligence &amp; ML</option>
+                  <option value="IoT & Embedded Hardware">IoT &amp; Embedded Hardware</option>
+                  <option value="Smart Agriculture">Smart Agriculture &amp; Environmental</option>
+                  <option value="Healthcare & Biotech">Healthcare &amp; Biotech</option>
+                  <option value="FinTech & Blockchain">FinTech &amp; Blockchain</option>
+                  <option value="Mobile & Cross-Platform">Mobile &amp; Cross-Platform</option>
+                  <option value="Industrial & Manufacturing">Industrial &amp; Manufacturing</option>
+                  <option value="E-Commerce & Digital Business">E-Commerce &amp; Digital Business</option>
+                  <option value="Enterprise & SaaS">Enterprise &amp; SaaS</option>
                 </select>
+                <p className="text-[11px] text-slate-500 mt-1.5">
+                  Looking for Civil Engineering &amp; 3D House Design?{" "}
+                  <a
+                    href={process.env.NEXT_PUBLIC_CIVIL_STUDIO_URL || "http://localhost:3002"}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-amber-400 hover:underline"
+                  >
+                    Open Civil Studio →
+                  </a>
+                </p>
               </div>
 
               <div>

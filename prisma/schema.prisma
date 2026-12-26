@@ -47,6 +47,7 @@ model BlueprintVersion {
   visualPlan               String?  // JSON string of dynamic visual plan
   visualModelSpec          String?  // JSON string of shared 3D & 2D parametric model specification
   visualDeliverables       String?  // JSON string of generated visual deliverables
+  modificationHistory      String?  // JSON string of structured ModificationHistoryEntry[]
   createdAt                DateTime @default(now())
   notes                    String?
 
@@ -62,4 +63,24 @@ model ProjectChatMessage {
   createdAt DateTime @default(now())
 
   @@index([projectId])
+}
+
+model PrototypeRecord {
+  id                 String   @id @default(cuid())
+  projectId          String
+  blueprintVersionId String
+  domain             String
+  version            Int      @default(1)
+  sceneSpec          String   // JSON string of PrototypeSceneSpec
+  componentAssets    String   @default("{}") // JSON map of componentId -> asset status & GLB path
+  simulationConfig   String   // JSON string of simulation state/config
+  videoStatus        String   @default("not_generated") // not_generated | generating | ready | failed
+  videoPath          String?
+  videoError         String?
+  exportedGlbPath    String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([projectId])
+  @@index([blueprintVersionId])
 }

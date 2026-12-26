@@ -36,34 +36,56 @@ export function planVisualDeliverables(
   let categoryLabel = "Software & Digital Interface";
   let physicalOrDigital: "physical" | "digital" | "hybrid" = "digital";
 
+  const domainLower = domain.toLowerCase();
+  const isExplicitCivilDomain =
+    domainLower.includes("construction") ||
+    domainLower.includes("architect") ||
+    domainLower.includes("civil");
+  const isExplicitTechDomain =
+    !isExplicitCivilDomain &&
+    (domainLower.includes("agri") ||
+      domainLower.includes("health") ||
+      domainLower.includes("biotech") ||
+      domainLower.includes("fintech") ||
+      domainLower.includes("blockchain") ||
+      domainLower.includes("artificial intelligence") ||
+      domainLower.includes("ai") ||
+      domainLower.includes("ml") ||
+      domainLower.includes("web") ||
+      domainLower.includes("cloud") ||
+      domainLower.includes("iot") ||
+      domainLower.includes("embedded") ||
+      domainLower.includes("mobile") ||
+      domainLower.includes("industrial") ||
+      domainLower.includes("business") ||
+      domainLower.includes("commerce") ||
+      domainLower.includes("saas"));
+
   const isCivil =
-    text.includes("house") ||
-    text.includes("home") ||
-    text.includes("villa") ||
-    text.includes("apartment") ||
-    text.includes("building") ||
-    text.includes("floor plan") ||
-    text.includes("elevation") ||
-    text.includes("bedroom") ||
-    text.includes("bhk") ||
-    text.includes("sq. ft") ||
-    text.includes("sqft") ||
-    text.includes("sq ft") ||
-    text.includes("terrace") ||
-    text.includes("construction") ||
-    text.includes("civil") ||
-    text.includes("duplex") ||
-    text.includes("triplex") ||
-    text.includes("g+1") ||
-    text.includes("g+2") ||
-    text.includes("g+3") ||
-    text.includes("g + 2") ||
-    text.includes("g + 1") ||
-    text.includes("architectural") ||
-    text.includes("residential") ||
-    domain.toLowerCase().includes("construction") ||
-    domain.toLowerCase().includes("architect") ||
-    domain.toLowerCase().includes("civil");
+    isExplicitCivilDomain ||
+    (!isExplicitTechDomain &&
+      (text.includes("house") ||
+        text.includes("villa") ||
+        text.includes("apartment") ||
+        text.includes("floor plan") ||
+        text.includes("elevation") ||
+        text.includes("bedroom") ||
+        text.includes("bhk") ||
+        text.includes("sq. ft") ||
+        text.includes("sqft") ||
+        text.includes("sq ft") ||
+        text.includes("terrace") ||
+        text.includes("construction") ||
+        text.includes("civil") ||
+        text.includes("duplex") ||
+        text.includes("triplex") ||
+        text.includes("g+1") ||
+        text.includes("g+2") ||
+        text.includes("g+3") ||
+        text.includes("g + 2") ||
+        text.includes("g + 1") ||
+        text.includes("architectural") ||
+        text.includes("residential")));
 
   const isIoT =
     !isCivil &&

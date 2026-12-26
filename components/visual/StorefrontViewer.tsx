@@ -9,17 +9,27 @@ interface StorefrontViewerProps {
 }
 
 export default function StorefrontViewer({ model }: StorefrontViewerProps) {
+  const vc = model.visualConfig;
+  const accent = vc?.accentColor || "#06b6d4";
+  const densityGap = vc?.layoutDensity === "compact" ? "space-y-4" : vc?.layoutDensity === "spacious" ? "space-y-10" : "space-y-8";
+
   return (
-    <div className="space-y-8">
+    <div
+      className={`${densityGap} rounded-2xl transition-colors`}
+      style={vc?.backgroundColor ? { backgroundColor: vc.backgroundColor, padding: "1.5rem" } : undefined}
+    >
       {/* 1. Interactive Storefront Concept Mockup */}
-      <div className="p-8 rounded-2xl glass-panel-glow border border-slate-800 space-y-6">
+      <div
+        className="p-8 rounded-2xl glass-panel-glow border border-slate-800 space-y-6"
+        style={vc?.surfaceColor ? { backgroundColor: vc.surfaceColor } : undefined}
+      >
         <div className="flex items-center justify-between pb-4 border-b border-slate-800">
           <div>
-            <span className="text-xs font-mono text-cyan-400 uppercase tracking-widest block mb-1">
-              DIGITAL STOREFRONT CONCEPT
+            <span className="text-xs font-mono uppercase tracking-widest block mb-1" style={{ color: accent }}>
+              DIGITAL STOREFRONT CONCEPT {vc?.themePreset && vc.themePreset !== "default" ? `· ${vc.themePreset.toUpperCase()}` : ""}
             </span>
             <h3 className="text-2xl font-bold text-white">{model.storefrontConcept.brandName}</h3>
-            <p className="text-sm text-cyan-300 italic mt-0.5">"{model.storefrontConcept.tagline}"</p>
+            <p className="text-sm italic mt-0.5" style={{ color: accent }}>"{model.storefrontConcept.tagline}"</p>
           </div>
           <span className="text-xs font-mono px-3 py-1 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/30">
             E-Commerce Conversion Optimized
@@ -52,7 +62,8 @@ export default function StorefrontViewer({ model }: StorefrontViewerProps) {
 
               <button
                 type="button"
-                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 text-slate-950 font-bold text-xs hover:brightness-110 transition-all shadow-md"
+                className="w-full py-2.5 rounded-xl text-slate-950 font-bold text-xs hover:brightness-110 transition-all shadow-md"
+                style={{ backgroundColor: accent }}
               >
                 Add to Cart
               </button>

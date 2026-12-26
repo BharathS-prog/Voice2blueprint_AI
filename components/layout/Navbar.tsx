@@ -27,32 +27,32 @@ export default function Navbar() {
         </Link>
 
         {/* Desktop Navigation Links */}
-        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-300">
-          <Link href="/#how-it-works" className="hover:text-cyan-400 transition-colors">
+        <nav className="hidden md:flex items-center gap-5 lg:gap-6 text-sm font-medium text-slate-300">
+          <Link href="/#how-it-works" className="hover:text-cyan-400 transition-colors whitespace-nowrap">
             How It Works
           </Link>
-          <Link href="/#features" className="hover:text-cyan-400 transition-colors">
+          <Link href="/#features" className="hover:text-cyan-400 transition-colors whitespace-nowrap">
             Features
           </Link>
-          <Link href="/#sample-projects" className="hover:text-cyan-400 transition-colors">
+          <Link href="/#sample-projects" className="hover:text-cyan-400 transition-colors whitespace-nowrap">
             Showcase
           </Link>
-          <Link href="/dashboard" className="hover:text-cyan-400 transition-colors flex items-center gap-1.5">
-            <LayoutDashboard className="w-4 h-4 text-slate-400" />
+          <Link href="/dashboard" className="hover:text-cyan-400 transition-colors flex items-center gap-1.5 whitespace-nowrap">
+            <LayoutDashboard className="w-4 h-4 text-slate-400 shrink-0" />
             Dashboard
           </Link>
-          <Link href="/settings" className="hover:text-cyan-400 transition-colors flex items-center gap-1.5">
-            <Settings className="w-4 h-4 text-slate-400" />
+          <Link href="/settings" className="hover:text-cyan-400 transition-colors flex items-center gap-1.5 whitespace-nowrap">
+            <Settings className="w-4 h-4 text-slate-400 shrink-0" />
             Settings
           </Link>
         </nav>
 
         {/* Desktop CTA */}
-        <div className="hidden md:flex items-center gap-3">
+        <div className="hidden md:flex items-center gap-3 shrink-0">
           <ThemeSwitcherDropdown />
           <Link
             href="/create"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white shadow-lg shadow-cyan-500/20 hover:shadow-cyan-500/35 transition-all"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white shadow-lg shadow-cyan-500/20 hover:shadow-cyan-500/35 transition-all"
           >
             <Mic className="w-4 h-4" />
             Create Blueprint

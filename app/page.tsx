@@ -22,10 +22,12 @@ import {
   Workflow,
   ChevronRight,
 } from "lucide-react";
-import HeroScene from "@/components/three/HeroScene";
+import dynamic from "next/dynamic";
 import VoiceInputWidget from "@/components/voice/VoiceInputWidget";
 import Navbar from "@/components/layout/Navbar";
 import Footer from "@/components/layout/Footer";
+
+const HeroScene = dynamic(() => import("@/components/three/HeroScene"), { ssr: false });
 
 export default function LandingPage() {
   const router = useRouter();

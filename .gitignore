@@ -34,5 +34,9 @@ next-env.d.ts
 # prisma db
 prisma/*.db
 prisma/*.db-journal
+prisma/*.bak
 dev.db
 dev.db-journal
+
+# generated prototype runtime media
+/public/prototypes/

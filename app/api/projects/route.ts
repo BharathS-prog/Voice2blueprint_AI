@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/database/prisma";
 import { CreateProjectSchema } from "@/lib/validation/blueprintSchema";
 import { generateProjectBlueprint } from "@/lib/ai/provider";
-import { synthesizeBlueprint } from "@/lib/ai/synthesizer";
+
+export const dynamic = "force-dynamic";
 
 // Default seed projects if database is fresh
 const SAMPLE_PROJECTS = [
@@ -61,13 +62,15 @@ export async function GET(req: NextRequest) {
     if (projects.length === 0 && !search && (!domain || domain === "All")) {
       for (const sample of SAMPLE_PROJECTS) {
         const dummyId = "seed-" + Math.random().toString(36).substring(2, 9);
-        const blueprint = synthesizeBlueprint(
-          dummyId,
-          sample.title,
-          sample.description,
-          sample.domain,
-          sample.complexity
-        );
+        const aiResult = await generateProjectBlueprint({
+          projectId: dummyId,
+          title: sample.title,
+          description: sample.description,
+          domain: sample.domain,
+          complexity: sample.complexity,
+          mode: "ai",
+        });
+        const blueprint = aiResult.blueprint;
 
         await prisma.project.create({
           data: {
@@ -97,6 +100,7 @@ export async function GET(req: NextRequest) {
                 visualPlan: blueprint.visualPlan ? JSON.stringify(blueprint.visualPlan) : null,
                 visualModelSpec: blueprint.modelSpecification ? JSON.stringify(blueprint.modelSpecification) : null,
                 visualDeliverables: blueprint.visualDeliverables ? JSON.stringify(blueprint.visualDeliverables) : null,
+                notes: aiResult.metadata.note,
               },
             },
           },
